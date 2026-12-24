@@ -115,14 +115,15 @@ def generate(
     top_k: int,
     eos_id: int,
 ) -> torch.Tensor:
-    source_ids = input_ids
+    source_ids = input_ids[:, -cfg.max_seq_len:]
     out = input_ids
     for _ in range(max_new_tokens):
+        context = out[:, -cfg.max_seq_len:]
         if cfg.architecture_kind in {"three_phase", "multimodal_pca"}:
-            encoder_ids = out if cfg.three_phase_share_encoder_decoder else source_ids
-            logits = model(input_ids=encoder_ids, decoder_input_ids=out)["logits"][:, -1, :]
+            encoder_ids = context if cfg.three_phase_share_encoder_decoder else source_ids
+            logits = model(input_ids=encoder_ids, decoder_input_ids=context)["logits"][:, -1, :]
         else:
-            logits = model(input_ids=out)["logits"][:, -1, :]
+            logits = model(input_ids=context)["logits"][:, -1, :]
         if temperature <= 0:
             next_id = torch.argmax(logits, dim=-1, keepdim=True)
         else:
@@ -144,16 +145,15 @@ def generate(
 def main() -> None:
     args = parse_args()
 
-    try:
-        payload = torch.load(args.checkpoint, map_location=args.device, weights_only=True)
-    except TypeError:
-        payload = torch.load(args.checkpoint, map_location=args.device)
+    payload = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
 
     cfg = _cfg_from_payload(payload)
     model = build_model(cfg).to(args.device).eval()
     model.load_state_dict(payload["model_state"])
 
     sp = spm.SentencePieceProcessor(model_file=str(args.tokenizer_model))
+    if sp.vocab_size() != cfg.vocab_size:
+        raise ValueError("Tokenizer vocabulary differs from checkpoint")
     ids = sp.encode(args.prompt, out_type=int)
     if not ids:
         raise SystemExit("Prompt encoded to empty token list.")
