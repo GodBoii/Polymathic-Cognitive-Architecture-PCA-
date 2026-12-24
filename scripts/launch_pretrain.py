@@ -150,6 +150,12 @@ def build_train_cmd(
     maybe_add(cmd, "--imagination-update-scale", model.get("imagination_update_scale", 0.25))
     maybe_add(cmd, "--imagination-step-decay", model.get("imagination_step_decay", 0.85))
     maybe_add(cmd, "--imagination-contraction-alpha", model.get("imagination_contraction_alpha", 0.02))
+    maybe_add(cmd, "--imagination-target-rms", model.get("imagination_target_rms"))
+    maybe_add(cmd, "--imagination-rms-align-alpha", model.get("imagination_rms_align_alpha"))
+    for flag in ("three_phase_encoder_causal", "three_phase_causal_latent_workspace",
+                 "three_phase_share_encoder_decoder"):
+        if model.get(flag) is False:
+            cmd.append("--no-" + flag.replace("_", "-"))
     maybe_add(cmd, "--multimodal-max-image-patches", model.get("multimodal_max_image_patches"))
     maybe_add(cmd, "--multimodal-max-audio-patches", model.get("multimodal_max_audio_patches"))
     maybe_add(cmd, "--multimodal-max-video-patches", model.get("multimodal_max_video_patches"))
