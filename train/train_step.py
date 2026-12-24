@@ -3,6 +3,7 @@ import json
 import math
 import sys
 import time
+import tempfile
 from pathlib import Path
 from typing import Dict, List, Tuple
 
@@ -368,7 +369,13 @@ def save_checkpoint(
         "current_aux_alpha": current_aux_alpha,
         "base_aux_alpha": base_aux_alpha,
     }
-    torch.save(payload, path)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+        temporary = Path(out.name)
+    try:
+        torch.save(payload, temporary)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def load_checkpoint(
@@ -380,66 +387,34 @@ def load_checkpoint(
     device: str,
     load_optimizer_state: bool = True,
 ) -> Tuple[int, int, int, float | None, float | None]:
-    try:
-        payload = torch.load(path, map_location=device, weights_only=True)
-    except TypeError:
-        payload = torch.load(path, map_location=device)
-    reset_training_state = False
-    try:
-        model.load_state_dict(payload["model_state"])
-    except RuntimeError as exc:
-        incompat = model.load_state_dict(payload["model_state"], strict=False)
-        reset_training_state = True
-        print(
-            json.dumps(
-                {
-                    "event": "checkpoint_partial_load",
-                    "checkpoint": str(path),
-                    "reason": "model_structure_changed",
-                    "missing_keys": list(incompat.missing_keys),
-                    "unexpected_keys": list(incompat.unexpected_keys),
-                    "message": str(exc).splitlines()[0],
-                }
-            )
-        )
+    payload = torch.load(path, map_location="cpu", weights_only=True)
+    # Strict resume prevents a partly random model from inheriting old progress.
+    model.load_state_dict(payload["model_state"])
     if load_optimizer_state:
-        if reset_training_state:
-            print(
-                json.dumps(
-                    {
-                        "event": "checkpoint_optimizer_reset",
-                        "checkpoint": str(path),
-                        "reason": "partial_model_load_requires_fresh_optimizer_state",
-                    }
-                )
-            )
-            return (
-                0,
-                0,
-                0,
-                payload.get("current_aux_alpha"),
-                payload.get("base_aux_alpha"),
-            )
+        if payload["model_config"] != model.cfg.to_dict():
+            raise ValueError("Model config changed. Use --resume-model-only for compatible weights.")
         states = payload.get("optimizer_states")
         if states is None and "optimizer_state" in payload:
             states = [payload["optimizer_state"]]
-        if states is not None:
-            if len(states) != len(optimizers) or payload.get("optimizer_types") != [
-                type(opt).__name__ for opt in optimizers
-            ]:
-                raise ValueError("Optimizer layout changed or legacy checkpoint. Use --resume-model-only.")
-            try:
-                for opt, state in zip(optimizers, states):
-                    opt.load_state_dict(state)
-            except ValueError as exc:
-                raise ValueError(
-                    "Optimizer state restore failed, likely due to a changed trainable-parameter set. "
-                    "Use --resume-model-only when transitioning to a new freeze policy."
-                ) from exc
+        if not states or "rng" not in payload:
+            raise ValueError("Legacy checkpoint. Use --resume-model-only")
+        if len(states) != len(optimizers) or payload.get("optimizer_types") != [
+            type(opt).__name__ for opt in optimizers
+        ]:
+            raise ValueError("Optimizer layout changed or legacy checkpoint. Use --resume-model-only.")
+        try:
+            for opt, state in zip(optimizers, states):
+                opt.load_state_dict(state)
+        except ValueError as exc:
+            raise ValueError(
+                "Optimizer state restore failed, likely due to a changed trainable-parameter set. "
+                "Use --resume-model-only when transitioning to a new freeze policy."
+            ) from exc
         scheduler_states = payload.get("scheduler_states")
-        if scheduler_states is not None:
-            for scheduler, state in zip(schedulers, scheduler_states):
-                scheduler.load_state_dict(state)
+        if scheduler_states is None or len(scheduler_states) != len(schedulers):
+            raise ValueError("Scheduler layout changed. Use --resume-model-only.")
+        for scheduler, state in zip(schedulers, scheduler_states):
+            scheduler.load_state_dict(state)
         scaler.load_state_dict(payload["scaler_state"])
         torch.set_rng_state(payload["rng"].cpu())
         if torch.cuda.is_available() and payload["cuda_rng"]:
@@ -509,6 +484,8 @@ def run_eval(
 def main() -> None:
     args = parse_args()
     args.device, args.precision = resolve_runtime_device_and_precision(args.device, args.precision)
+    if min(args.log_every, args.save_every, args.micro_batch_size, args.grad_accum_steps) < 1 or args.seq_len < 2:
+        raise ValueError("Invalid logging, batch or sequence settings")
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
     if torch.cuda.is_available():
@@ -518,6 +495,15 @@ def main() -> None:
 
     device = args.device
     cfg = make_model_config(args)
+    if cfg.architecture_kind == "autoregressive_pca" and cfg.use_imagination:
+        raise ValueError("Legacy global imagination sees future tokens. Use three_phase for causal training.")
+    if cfg.architecture_kind == "multimodal_pca":
+        raise ValueError("Use train_multimodal_step.py for separate multimodal sources and targets")
+    if cfg.architecture_kind == "three_phase" and not (
+        cfg.three_phase_share_encoder_decoder and cfg.three_phase_encoder_causal
+        and cfg.three_phase_causal_latent_workspace
+    ):
+        raise ValueError("Packed next-token training requires shared, causal three-phase inputs")
     model = build_model(cfg).to(device)
     apply_freeze_policy(model, args)
     trainable_params, total_params = parameter_counts(model)
@@ -583,8 +569,14 @@ def main() -> None:
         train_seq_len = int(train_manifest["config"]["seq_len"])
         if train_manifest["config"].get("vocab_size", cfg.vocab_size) != cfg.vocab_size:
             raise ValueError("Training vocabulary does not match model")
-        if args.eval_manifest:
+        if args.eval_manifest and args.eval_every > 0 and args.eval_batches > 0:
             evaluation = json.loads(args.eval_manifest.read_text(encoding="utf-8"))
+            if evaluation["config"].get("vocab_size", cfg.vocab_size) != cfg.vocab_size:
+                raise ValueError("Evaluation vocabulary does not match model")
+            if {item["group"] for item in train_manifest.get("sources", [])} & {
+                item["group"] for item in evaluation.get("sources", [])
+            }:
+                raise ValueError("Train and evaluation share a document group")
             for field in ("tokenizer_sha256", "tokenizer_model"):
                 if train_manifest["config"].get(field) != evaluation["config"].get(field):
                     raise ValueError("Train and eval tokenizers differ")
@@ -605,6 +597,8 @@ def main() -> None:
             prefetch_factor=args.prefetch_factor,
             persistent_workers=args.persistent_workers,
         )
+        if not len(train_loader):
+            raise ValueError("Training dataset smaller than one micro-batch")
         if args.prefetch_to_device and device.startswith("cuda"):
             train_loader = CUDAPrefetchLoader(train_loader, device=device)
             batches_on_device = True
@@ -765,7 +759,7 @@ def main() -> None:
         dt = time.perf_counter() - step_start
         tokens_per_sec = tokens_step / max(dt, 1e-9)
 
-        if (step + 1) % args.log_every == 0:
+        if (step + 1) % args.log_every == 0 or (eval_loader is not None and (step + 1) % args.eval_every == 0):
             payload = {
                 "step": step + 1,
                 "loss": running_loss,
