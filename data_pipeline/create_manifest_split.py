@@ -23,13 +23,11 @@ def parse_args() -> argparse.Namespace:
 
 
 def resolve_source_shard(manifest_path: Path, shard_path: str) -> Path:
-    raw = Path(shard_path)
-    if raw.exists():
-        return raw
-    candidate = manifest_path.parent / raw.name
-    if candidate.exists():
-        return candidate
-    raise FileNotFoundError(f"Could not resolve shard '{shard_path}' from manifest '{manifest_path}'.")
+    base = manifest_path.resolve().parent
+    candidate = (base / Path(shard_path.replace(chr(92), "/")).name).resolve()
+    if candidate.parent != base or candidate.suffix != ".npy":
+        raise ValueError("Expected a local NumPy shard")
+    return candidate
 
 
 def write_split(
@@ -42,6 +40,8 @@ def write_split(
     eval_ratio: float,
     seed: int,
 ) -> dict:
+    if shard_sequences <= 0:
+        raise ValueError("Shard size must be positive")
     out_dir.mkdir(parents=True, exist_ok=True)
     shard_index: list[dict] = []
     seq_len = int(config["seq_len"])
@@ -91,6 +91,11 @@ if __name__ == "__main__":
     if not 0.0 < args.eval_ratio < 1.0:
         raise SystemExit("--eval-ratio must be in (0, 1)")
 
+    if len({args.train_output_dir.resolve(), args.eval_output_dir.resolve(),
+            args.source_manifest.resolve().parent}) != 3:
+        raise SystemExit("Use distinct source, train and evaluation directories")
+    if any(n is not None and n <= 0 for n in (args.train_shard_sequences, args.eval_shard_sequences)):
+        raise SystemExit("Shard sizes must be positive")
     source_manifest = json.loads(args.source_manifest.read_text(encoding="utf-8"))
     source_config = source_manifest["config"]
     seq_len = int(source_config["seq_len"])
