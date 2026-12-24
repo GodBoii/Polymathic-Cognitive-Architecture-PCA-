@@ -8,7 +8,8 @@ def _orthogonalize_newton_schulz(matrix: torch.Tensor, steps: int = 5, eps: floa
     # Muon-style orthogonalization for 2D updates.
     x = matrix
     transposed = False
-    if x.size(0) < x.size(1):
+    # Keep the left Gram matrix on the smaller axis.
+    if x.size(0) > x.size(1):
         x = x.t()
         transposed = True
 
