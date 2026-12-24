@@ -19,6 +19,7 @@ from train.train_step import autocast_context, parameter_counts, resolve_runtime
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Small multimodal PCA training harness.")
+    parser.add_argument("--media-root", type=Path, help="Allowed media directory (defaults to manifest folder)")
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--tokenizer-model", type=Path, required=True)
     parser.add_argument("--checkpoint-dir", type=Path, default=Path("train/checkpoints_multimodal"))
@@ -107,6 +108,7 @@ def main() -> None:
 
     loader = create_multimodal_dataloader(
         manifest_path=args.manifest,
+        media_root=args.media_root,
         tokenizer_model=args.tokenizer_model,
         batch_size=args.batch_size,
         seq_len=args.seq_len,
