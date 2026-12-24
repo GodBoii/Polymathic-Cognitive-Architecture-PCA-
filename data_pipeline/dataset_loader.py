@@ -34,7 +34,7 @@ class PackedSequenceDataset(Dataset):
 
     def _resolve_shard_path(self, shard_info: dict) -> Path:
         raw_path = Path(shard_info["path"])
-        if raw_path.exists():
+        if raw_path.parent != Path(".") and raw_path.exists():
             return raw_path
 
         # Portable fallback: reuse the shard filename relative to the manifest directory.
@@ -104,6 +104,7 @@ def create_packed_dataloader(
     drop_last: bool = True,
     prefetch_factor: int = 4,
     persistent_workers: bool = True,
+    seed: int = 42,
 ) -> DataLoader:
     dataset = PackedSequenceDataset(
         manifest_path=manifest_path,
@@ -118,6 +119,7 @@ def create_packed_dataloader(
         dataset,
         batch_size=batch_size,
         shuffle=shuffle,
+        generator=torch.Generator().manual_seed(seed),
         num_workers=num_workers,
         pin_memory=pin_memory,
         drop_last=drop_last,
