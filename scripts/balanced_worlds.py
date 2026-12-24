@@ -9,6 +9,7 @@ import torch
 from torch import nn
 
 from world_experiment import Direct, make_model, predict
+from model_core.addressed_workspace import AddressedWorkspace
 
 N, ROOMS = 20, 4
 
@@ -30,35 +31,11 @@ def examples(seed, count, depth=None):
     return torch.from_numpy(np.column_stack((query, parent))), torch.from_numpy(y)
 
 
-class AddressedWorkspace(nn.Module):
-    """Task-specific control with explicit addresses and terminal self-links.
-
-    Each update retrieves a soft mixture of parent embeddings. There is no
-    intermediate supervision. The shared representation supplies a strong
-    inductive bias for matching object references to their addresses.
-    """
-    def __init__(self, steps):
-        super().__init__()
-        self.steps = steps
-        self.address = nn.Embedding(N + ROOMS, 48)
-        self.read = nn.Linear(48, 48, bias=False)
-        nn.init.eye_(self.read.weight)
-        self.render = nn.Linear(48, ROOMS)
-
-    def forward(self, x, swap=False):
-        state = self.address(x[:, 0])
-        keys = self.address.weight
-        ends = keys[N:].expand(len(x), -1, -1)
-        values = torch.cat((self.address(x[:, 1:]), ends), dim=1)
-        for _ in range(self.steps):
-            weights = (self.read(state) @ keys.T / 48**.5).softmax(dim=-1)
-            state = torch.bmm(weights.unsqueeze(1), values).squeeze(1)
-        return self.render(state.roll(1, 0) if swap else state)
-
-
 def model_for(kind):
     if kind.startswith("read"):
-        return AddressedWorkspace(int(kind[4:]))
+        return AddressedWorkspace(int(kind[4:]), N, ROOMS)
+    if kind.startswith("learn"):
+        return AddressedWorkspace(int(kind[5:]), N, ROOMS, identity=False)
     if kind.startswith("direct"):
         model = Direct(48, int(kind[6:]), vocab=N+ROOMS, length=N+1)
     else:
@@ -115,6 +92,12 @@ def main():
                         return [float((evaluate(model, x, swap).argmax(-1) == y).float().mean())
                                 for x, y in test]
                     row["accuracy"] = scores()
+                    if isinstance(model, AddressedWorkspace):
+                        row["adaptive"] = []
+                        for x, y in test:
+                            logits, counts = model.adaptive(x)
+                            row["adaptive"].append([float((logits.argmax(-1) == y).float().mean()),
+                                                    float(counts.float().mean())])
                     if not isinstance(model, Direct):
                         row["swapped"] = scores(True)
                         row["inference"] = {}
