@@ -5,6 +5,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 import shutil
+import tempfile
 
 
 DEFAULT_PRESETS = [
@@ -99,13 +100,15 @@ def main() -> None:
         if args.fresh_start:
             cmd.append("--fresh-start")
         print(json.dumps({"event": "ablation_run_start", "preset": str(preset_path), "command": cmd}))
-        rc = subprocess.call(cmd)
+        with tempfile.TemporaryDirectory() as tmp:
+            actual = Path(tmp) / "paths.json"
+            rc = subprocess.call(cmd + ["--paths-output", str(actual)])
+            if rc == 0:
+                run_log = Path(json.loads(actual.read_text(encoding="utf8"))["run_log"])
         if rc != 0:
             print(json.dumps({"event": "ablation_run_failed", "preset": str(preset_path), "exit_code": rc}))
             continue
 
-        preset_payload = json.loads(preset_path.read_text(encoding="utf-8"))
-        run_log = Path(preset_payload["Paths"]["run_log"])
         step_payload = extract_last_step_payload(run_log)
         summary.append(
             {
