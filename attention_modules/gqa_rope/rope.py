@@ -42,7 +42,7 @@ class RotaryEmbedding(nn.Module):
             return
         positions = torch.arange(seq_len, device=device, dtype=self.inv_freq.dtype)
         freqs = torch.outer(positions, self.inv_freq.to(device=device))
-        emb = torch.cat([freqs, freqs], dim=-1)
+        emb = freqs.repeat_interleave(2, dim=-1)
         cos = emb.cos().to(dtype=dtype)
         sin = emb.sin().to(dtype=dtype)
         self.cos_cached = cos[None, None, :, :]
@@ -56,7 +56,16 @@ class RotaryEmbedding(nn.Module):
         dtype: torch.dtype,
         position_ids: Optional[torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
-        self._maybe_build_cache(seq_len=seq_len, device=device, dtype=dtype)
+        required = seq_len
+        if position_ids is not None:
+            if position_ids.ndim != 2 or position_ids.size(1) != seq_len or not position_ids.numel():
+                raise ValueError("Expected nonempty [batch, seq_len] position IDs")
+            if position_ids.dtype not in (torch.int32, torch.int64) or position_ids.min() < 0:
+                raise ValueError("Position IDs must be nonnegative integers")
+            required = int(position_ids.max()) + 1
+        if not 0 < required <= self.max_position_embeddings:
+            raise ValueError("Position outside configured context")
+        self._maybe_build_cache(seq_len=required, device=device, dtype=dtype)
         if position_ids is None:
             cos = self.cos_cached[:, :, :seq_len, :]
             sin = self.sin_cached[:, :, :seq_len, :]
