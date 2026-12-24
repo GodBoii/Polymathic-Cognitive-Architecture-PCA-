@@ -181,10 +181,8 @@ class ThreePhasePCAModel(nn.Module):
     def _key_padding_mask(attention_mask: Optional[torch.Tensor], seq_len: int) -> Optional[torch.Tensor]:
         if attention_mask is None:
             return None
-        if attention_mask.dim() != 2:
-            return None
-        if attention_mask.size(1) != seq_len:
-            return None
+        if attention_mask.dim() != 2 or attention_mask.size(1) != seq_len:
+            raise ValueError("Expected attention mask with shape [batch, sequence]")
         return attention_mask == 0
 
     def _embed(self, input_ids: torch.Tensor) -> torch.Tensor:
@@ -425,10 +423,12 @@ class ThreePhasePCAModel(nn.Module):
         decoder_attention_mask: Optional[torch.Tensor] = None,
     ) -> dict:
         del position_ids, aux_alpha_override
-        if labels is not None and (
-            not self.cfg.three_phase_encoder_causal or not self.cfg.three_phase_causal_latent_workspace
-        ) and (self.cfg.three_phase_share_encoder_decoder or decoder_input_ids is None):
-            raise ValueError("Noncausal training requires a separate source and decoder sequence")
+        if labels is not None:
+            if self.cfg.three_phase_share_encoder_decoder:
+                if not self.cfg.three_phase_encoder_causal or not self.cfg.three_phase_causal_latent_workspace:
+                    raise ValueError("Shared source and target require a causal workspace and encoder")
+            elif decoder_input_ids is None:
+                raise ValueError("Separate-source training requires explicit decoder inputs")
         decoder_input_ids = input_ids if decoder_input_ids is None else decoder_input_ids
         encoder_input_ids = decoder_input_ids if self.cfg.three_phase_share_encoder_decoder else input_ids
         encoder_attention_mask = (
@@ -445,7 +445,7 @@ class ThreePhasePCAModel(nn.Module):
 
         decoder_states = self._embed(decoder_input_ids)
         decoder_padding_mask = self._key_padding_mask(
-            decoder_attention_mask if decoder_attention_mask is not None else attention_mask,
+            decoder_attention_mask if not self.cfg.three_phase_share_encoder_decoder or decoder_attention_mask is not None else attention_mask,
             seq_len=decoder_input_ids.size(1),
         )
         cross_causal = self.cfg.three_phase_causal_latent_workspace and self.cfg.three_phase_share_encoder_decoder
