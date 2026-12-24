@@ -115,6 +115,10 @@ def save_shard(
 
 def main() -> None:
     args = parse_args()
+    if min(args.seq_len, args.shard_sequences, args.workers) <= 0:
+        raise ValueError("Sequence length, workers and shard size must be positive")
+    if spm.SentencePieceProcessor(model_file=str(args.tokenizer_model)).vocab_size() > 65536:
+        raise ValueError("Token IDs exceed uint16 capacity")
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
     buffer: list[int] = []
