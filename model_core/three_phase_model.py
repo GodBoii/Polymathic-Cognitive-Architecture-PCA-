@@ -132,7 +132,9 @@ class ThreePhasePCAModel(nn.Module):
         super().__init__()
         self.cfg = cfg
         self.embed_tokens = nn.Embedding(cfg.vocab_size, cfg.d_model)
+        nn.init.normal_(self.embed_tokens.weight, std=0.02)
         self.position_embed = nn.Embedding(cfg.max_seq_len, cfg.d_model)
+        nn.init.normal_(self.position_embed.weight, std=0.02)
         self.encoder = nn.ModuleList([EncoderBlock(cfg) for _ in range(int(cfg.encoder_layers))])
         self.decoder = nn.ModuleList([DecoderBlock(cfg) for _ in range(int(cfg.decoder_layers))])
 
@@ -159,8 +161,8 @@ class ThreePhasePCAModel(nn.Module):
             dropout=cfg.dropout,
         )
         self.summary_proj = nn.Linear(cfg.d_model, cfg.d_model, bias=False)
-        self.self_attn_gate = nn.Parameter(torch.tensor(float(cfg.imagination_update_scale)))
-        self.ffn_gate = nn.Parameter(torch.tensor(float(cfg.imagination_update_scale)))
+        self.self_attn_gate = nn.Parameter(torch.logit(torch.tensor(float(cfg.imagination_update_scale)), eps=1e-6))
+        self.ffn_gate = nn.Parameter(torch.logit(torch.tensor(float(cfg.imagination_update_scale)), eps=1e-6))
         self.final_norm = RMSNorm(cfg.d_model, eps=cfg.rms_eps)
         self.lm_head = nn.Linear(cfg.d_model, cfg.vocab_size, bias=False)
         if tie_embeddings:
@@ -211,7 +213,7 @@ class ThreePhasePCAModel(nn.Module):
     ) -> tuple[torch.Tensor, list[torch.Tensor], list[torch.Tensor]]:
         step_delta_norms: list[torch.Tensor] = []
         step_delta_squares: list[torch.Tensor] = []
-        for step_idx in range(max(self.cfg.imagination_steps, 1)):
+        for step_idx in range(self.cfg.imagination_steps):
             prev = latents
             latent_norm = self.latent_norm_1(latents)
             step_scale = self.cfg.imagination_step_decay ** step_idx
@@ -307,7 +309,7 @@ class ThreePhasePCAModel(nn.Module):
 
         latents = self.latent_seed.expand(encoder_states.size(0), -1, -1)
         latents = latents + self.token_to_latent(
-            latents,
+            self.latent_norm_1(latents),
             encoder_states,
             encoder_states,
             key_padding_mask=encoder_padding_mask,
@@ -332,22 +334,25 @@ class ThreePhasePCAModel(nn.Module):
         bsz, seq_len, _ = encoder_states.shape
         latents = self.latent_seed.expand(bsz, -1, -1)
         latent_summaries: list[torch.Tensor] = []
-        step_delta_norm_sums = [torch.zeros((), device=encoder_states.device, dtype=encoder_states.dtype) for _ in range(max(self.cfg.imagination_steps, 1))]
-        step_delta_square_sums = [torch.zeros((), device=encoder_states.device, dtype=torch.float32) for _ in range(max(self.cfg.imagination_steps, 1))]
+        step_delta_norm_sums = [torch.zeros((), device=encoder_states.device, dtype=encoder_states.dtype) for _ in range(self.cfg.imagination_steps)]
+        step_delta_square_sums = [torch.zeros((), device=encoder_states.device, dtype=torch.float32) for _ in range(self.cfg.imagination_steps)]
         total_step_deltas: list[torch.Tensor] = []
         total_step_squares: list[torch.Tensor] = []
         rms_align_scale_sum = torch.zeros((), device=encoder_states.device, dtype=torch.float32)
         rms_align_scale_count = 0
 
         for token_idx in range(seq_len):
-            token_states = encoder_states[:, token_idx : token_idx + 1, :]
+            # Read a causal window so different slots can select different evidence.
+            start = max(0, token_idx - 15)
+            previous = latents
+            token_states = encoder_states[:, start : token_idx + 1, :]
             token_padding_mask = (
-                encoder_padding_mask[:, token_idx : token_idx + 1]
+                encoder_padding_mask[:, start : token_idx + 1]
                 if encoder_padding_mask is not None
                 else None
             )
             latents = latents + self.token_to_latent(
-                latents,
+                self.latent_norm_1(latents),
                 token_states,
                 token_states,
                 key_padding_mask=token_padding_mask,
@@ -356,13 +361,15 @@ class ThreePhasePCAModel(nn.Module):
             latents, step_delta_norms, step_delta_squares = self._refine_latents(latents=latents, anchor=latents)
             if self.cfg.imagination_rms_align_alpha > 0.0:
                 latents_float = latents.float()
-                curr_rms = torch.sqrt(latents_float.pow(2).mean() + 1e-8)
+                curr_rms = torch.sqrt(latents_float.pow(2).mean(dim=(1, 2), keepdim=True) + 1e-8)
                 target_rms = float(self.cfg.imagination_target_rms)
                 scale = target_rms / (curr_rms + 1e-8)
                 mixed_scale = (1.0 - self.cfg.imagination_rms_align_alpha) + self.cfg.imagination_rms_align_alpha * scale
                 latents = latents * mixed_scale.to(dtype=latents.dtype)
-                rms_align_scale_sum = rms_align_scale_sum + mixed_scale.detach().float()
+                rms_align_scale_sum = rms_align_scale_sum + mixed_scale.detach().float().mean()
                 rms_align_scale_count += 1
+            if encoder_padding_mask is not None:
+                latents = torch.where(encoder_padding_mask[:, token_idx, None, None], previous, latents)
             for step_idx, step_norm in enumerate(step_delta_norms):
                 step_delta_norm_sums[step_idx] = step_delta_norm_sums[step_idx] + step_norm
                 step_delta_square_sums[step_idx] = step_delta_square_sums[step_idx] + step_delta_squares[step_idx].float()
@@ -418,6 +425,10 @@ class ThreePhasePCAModel(nn.Module):
         decoder_attention_mask: Optional[torch.Tensor] = None,
     ) -> dict:
         del position_ids, aux_alpha_override
+        if labels is not None and (
+            not self.cfg.three_phase_encoder_causal or not self.cfg.three_phase_causal_latent_workspace
+        ) and (self.cfg.three_phase_share_encoder_decoder or decoder_input_ids is None):
+            raise ValueError("Noncausal training requires a separate source and decoder sequence")
         decoder_input_ids = input_ids if decoder_input_ids is None else decoder_input_ids
         encoder_input_ids = decoder_input_ids if self.cfg.three_phase_share_encoder_decoder else input_ids
         encoder_attention_mask = (
@@ -437,8 +448,8 @@ class ThreePhasePCAModel(nn.Module):
             decoder_attention_mask if decoder_attention_mask is not None else attention_mask,
             seq_len=decoder_input_ids.size(1),
         )
-        cross_causal = self.cfg.three_phase_causal_latent_workspace and (latents.size(1) == decoder_states.size(1))
-        memory_padding_mask = decoder_padding_mask if cross_causal else None
+        cross_causal = self.cfg.three_phase_causal_latent_workspace and self.cfg.three_phase_share_encoder_decoder
+        memory_padding_mask = encoder_padding_mask if self.cfg.three_phase_causal_latent_workspace else None
         decoder_states = self._run_decoder(
             decoder_states,
             latents=latents,
