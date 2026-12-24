@@ -28,13 +28,15 @@ def _read_jsonl(path: Path) -> list[dict[str, Any]]:
     return rows
 
 
-def _resolve_path(path: str | None, base_dir: Path) -> Optional[Path]:
+def _resolve_path(path: str | None, base_dir: Path, media_root: Path) -> Optional[Path]:
     if not path:
         return None
     p = Path(path)
     if not p.is_absolute():
         p = base_dir / p
-    return p
+    if not p.resolve().is_relative_to(media_root):
+        raise ValueError("Media outside allowed directory. Specify --media-root explicitly.")
+    return p.resolve()
 
 
 def _fit_1d(values: np.ndarray, target_len: int) -> np.ndarray:
@@ -117,9 +119,11 @@ class MultimodalJSONLDataset(Dataset):
         audio_samples: int = 16000,
         video_frames: int = 8,
         video_frame_size: int = 224,
+        media_root: Path | None = None,
     ) -> None:
         self.manifest_path = Path(manifest_path)
         self.base_dir = self.manifest_path.parent
+        self.media_root = (media_root or self.base_dir).resolve()
         self.rows = _read_jsonl(self.manifest_path)
         if not self.rows:
             raise ValueError(f"empty multimodal manifest: {self.manifest_path}")
@@ -164,9 +168,9 @@ class MultimodalJSONLDataset(Dataset):
             "task": row.get("task", "mixed"),
         }
 
-        image_path = _resolve_path(row.get("image_path"), self.base_dir)
-        audio_path = _resolve_path(row.get("audio_path"), self.base_dir)
-        video_path = _resolve_path(row.get("video_path"), self.base_dir)
+        image_path = _resolve_path(row.get("image_path"), self.base_dir, self.media_root)
+        audio_path = _resolve_path(row.get("audio_path"), self.base_dir, self.media_root)
+        video_path = _resolve_path(row.get("video_path"), self.base_dir, self.media_root)
         item["pixel_values"] = _load_image(image_path, self.image_size) if image_path else None
         item["audio_values"] = _load_wav(audio_path, self.audio_samples) if audio_path else None
         item["video_values"] = _load_video_npy(video_path, self.video_frames, self.video_frame_size) if video_path else None
@@ -206,6 +210,7 @@ def create_multimodal_dataloader(
     num_workers: int = 0,
     pin_memory: bool = True,
     drop_last: bool = False,
+    media_root: Path | None = None,
 ) -> DataLoader:
     dataset = MultimodalJSONLDataset(
         manifest_path=manifest_path,
@@ -215,6 +220,7 @@ def create_multimodal_dataloader(
         audio_samples=audio_samples,
         video_frames=video_frames,
         video_frame_size=video_frame_size,
+        media_root=media_root,
     )
     return DataLoader(
         dataset,
