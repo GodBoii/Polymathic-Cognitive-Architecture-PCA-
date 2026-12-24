@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 from pathlib import Path
 
 
@@ -28,9 +29,9 @@ def read_sidecar_text(path: Path) -> str:
 
 def relative(path: Path, base: Path) -> str:
     try:
-        return str(path.relative_to(base))
+        return os.path.relpath(path.resolve(), base.resolve())
     except ValueError:
-        return str(path)
+        return str(path.resolve())
 
 
 def main() -> None:
@@ -39,7 +40,8 @@ def main() -> None:
     rows: list[dict] = []
     seen_sidecars: set[Path] = set()
 
-    for path in sorted(p for p in args.input_root.rglob("*") if p.is_file()):
+    files = sorted(p for p in args.input_root.rglob("*") if p.is_file())
+    for path in sorted(files, key=lambda p: p.suffix.lower() in TEXT_EXTS):
         ext = path.suffix.lower()
         if ext in IMAGE_EXTS | AUDIO_EXTS | VIDEO_EXTS:
             text = read_sidecar_text(path)
@@ -47,10 +49,12 @@ def main() -> None:
                 sidecar = path.with_suffix(suffix)
                 if sidecar.exists():
                     seen_sidecars.add(sidecar.resolve())
+            if not text:
+                continue
             row = {
                 "id": path.stem,
                 "task": args.default_task,
-                "text": text,
+                "text": "Describe the supplied media.",
                 "target_text": text,
             }
             if ext in IMAGE_EXTS:
@@ -62,13 +66,14 @@ def main() -> None:
             rows.append(row)
         elif args.include_text_only and ext in TEXT_EXTS and path.resolve() not in seen_sidecars:
             text = "\n".join(path.read_text(encoding="utf-8", errors="ignore").splitlines()).strip()
-            if text:
+            if len(text) >= 2:
+                midpoint = len(text) // 2
                 rows.append(
                     {
                         "id": path.stem,
                         "task": "text",
-                        "text": text,
-                        "target_text": text,
+                        "text": text[:midpoint],
+                        "target_text": text[midpoint:],
                     }
                 )
 
