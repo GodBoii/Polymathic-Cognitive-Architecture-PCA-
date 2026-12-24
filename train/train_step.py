@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, Tuple
 
+import numpy as np
 import torch
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -42,7 +43,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--device", type=str, default="auto")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--precision", choices=["bf16", "fp16", "fp32"], default="bf16")
-    parser.add_argument("--optimizer", choices=["muon"], default="muon")
+    parser.add_argument("--schedule-steps", type=int)
+    parser.add_argument("--optimizer", choices=["muon", "adamw"], default="adamw")
 
     parser.add_argument("--micro-batch-size", type=int, default=2)
     parser.add_argument("--seq-len", type=int, default=128)
@@ -288,25 +290,27 @@ def parameter_counts(model) -> tuple[int, int]:
 
 
 def build_optimizers(model, args: argparse.Namespace) -> List[torch.optim.Optimizer]:
-    if args.optimizer == "muon":
-        return [
-            Muon(
-                model.parameters(),
-                lr=args.lr,
-                weight_decay=args.weight_decay,
-            )
-        ]
-    return [
-        Muon(
-            model.parameters(),
-            lr=args.lr,
-            weight_decay=args.weight_decay,
-        )
-    ]
+    hidden, other = [], []
+    for name, param in model.named_parameters():
+        if not param.requires_grad:
+            continue
+        if args.optimizer == "muon" and param.ndim == 2 and not any(
+            key in name for key in ("embed", "lm_head", "output_head")
+        ):
+            hidden.append(param)
+        else:
+            other.append(param)
+    options = dict(lr=args.lr, weight_decay=args.weight_decay)
+    optimizers = [Muon(hidden, **options)] if hidden else []
+    if other:
+        optimizers.append(torch.optim.AdamW(other, **options))
+    return optimizers
 
 
 def build_schedulers(optimizers: List[torch.optim.Optimizer], args: argparse.Namespace) -> List[torch.optim.lr_scheduler.LambdaLR]:
-    total_steps = max(int(args.steps), 1)
+    total_steps = args.schedule_steps or args.steps
+    if not 0 < args.steps <= total_steps:
+        raise ValueError("Invalid step count or schedule horizon")
     warmup_steps = int(args.warmup_steps)
     if warmup_steps <= 0:
         warmup_steps = int(total_steps * float(args.warmup_ratio))
@@ -353,6 +357,9 @@ def save_checkpoint(
         "step": step,
         "total_tokens": total_tokens,
         "micro_batches_seen": micro_batches_seen,
+        "rng": torch.get_rng_state(),
+        "cuda_rng": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else [],
+        "optimizer_types": [type(opt).__name__ for opt in optimizers],
         "model_state": model.state_dict(),
         "optimizer_states": [opt.state_dict() for opt in optimizers],
         "scheduler_states": [sch.state_dict() for sch in schedulers],
@@ -417,6 +424,10 @@ def load_checkpoint(
         if states is None and "optimizer_state" in payload:
             states = [payload["optimizer_state"]]
         if states is not None:
+            if len(states) != len(optimizers) or payload.get("optimizer_types") != [
+                type(opt).__name__ for opt in optimizers
+            ]:
+                raise ValueError("Optimizer layout changed or legacy checkpoint. Use --resume-model-only.")
             try:
                 for opt, state in zip(optimizers, states):
                     opt.load_state_dict(state)
@@ -430,6 +441,9 @@ def load_checkpoint(
             for scheduler, state in zip(schedulers, scheduler_states):
                 scheduler.load_state_dict(state)
         scaler.load_state_dict(payload["scaler_state"])
+        torch.set_rng_state(payload["rng"].cpu())
+        if torch.cuda.is_available() and payload["cuda_rng"]:
+            torch.cuda.set_rng_state_all([state.cpu() for state in payload["cuda_rng"]])
     return (
         int(payload["step"]),
         int(payload["total_tokens"]),
@@ -495,6 +509,7 @@ def run_eval(
 def main() -> None:
     args = parse_args()
     args.device, args.precision = resolve_runtime_device_and_precision(args.device, args.precision)
+    np.random.seed(args.seed)
     torch.manual_seed(args.seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(args.seed)
@@ -566,11 +581,23 @@ def main() -> None:
     if args.train_manifest is not None:
         train_manifest = json.loads(args.train_manifest.read_text(encoding="utf-8"))
         train_seq_len = int(train_manifest["config"]["seq_len"])
+        if train_manifest["config"].get("vocab_size", cfg.vocab_size) != cfg.vocab_size:
+            raise ValueError("Training vocabulary does not match model")
+        if args.eval_manifest:
+            evaluation = json.loads(args.eval_manifest.read_text(encoding="utf-8"))
+            for field in ("tokenizer_sha256", "tokenizer_model"):
+                if train_manifest["config"].get(field) != evaluation["config"].get(field):
+                    raise ValueError("Train and eval tokenizers differ")
+            if args.train_manifest.resolve() == args.eval_manifest.resolve() or (
+                args.train_manifest.parent.name == "phase1_v5" and args.eval_manifest.parent.name == "phase1_v5_eval"
+            ):
+                raise ValueError("Overlapping evaluation set. Use build_clean_splits.py")
         train_loader = create_packed_dataloader(
             manifest_path=args.train_manifest,
             batch_size=args.micro_batch_size,
             sample_seq_len=args.seq_len,
             random_crop=True,
+            seed=args.seed,
             shuffle=True,
             num_workers=args.data_workers,
             pin_memory=device.startswith("cuda"),
@@ -582,7 +609,7 @@ def main() -> None:
             train_loader = CUDAPrefetchLoader(train_loader, device=device)
             batches_on_device = True
         train_iter = iter(train_loader)
-        if args.fast_forward_on_resume and micro_batches_seen > 0:
+        if micro_batches_seen > 0:
             print(f"[INFO] Fast-forwarding dataloader by {micro_batches_seen} micro-batches...")
             skipped = 0
             while skipped < micro_batches_seen:
@@ -608,6 +635,8 @@ def main() -> None:
             persistent_workers=False,
         )
 
+    if start_step > args.steps:
+        raise ValueError("Checkpoint already exceeds requested step count")
     for step in range(start_step, args.steps):
         step_start = time.perf_counter()
         running_loss = 0.0
@@ -702,8 +731,9 @@ def main() -> None:
         optimizer_step_happened = grad_is_finite
         if scaler.is_enabled():
             prev_scale = float(scaler.get_scale())
-            for optimizer in optimizers:
-                scaler.step(optimizer)
+            if grad_is_finite:
+                for optimizer in optimizers:
+                    scaler.step(optimizer)
             scaler.update()
             curr_scale = float(scaler.get_scale())
             # If scale decreased, GradScaler detected inf/NaN grads and skipped optimizer updates.
