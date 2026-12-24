@@ -29,8 +29,11 @@ class MultimodalPCAModel(nn.Module):
         super().__init__()
         self.cfg = cfg
         self.embed_tokens = nn.Embedding(cfg.vocab_size, cfg.d_model)
+        nn.init.normal_(self.embed_tokens.weight, std=0.02)
         self.position_embed = nn.Embedding(cfg.max_seq_len, cfg.d_model)
         self.modality_embed = nn.Embedding(cfg.modality_vocab_size, cfg.d_model)
+        nn.init.normal_(self.position_embed.weight, std=0.02)
+        nn.init.normal_(self.modality_embed.weight, std=0.02)
 
         self.image_encoder = nn.Conv2d(
             cfg.image_channels,
@@ -78,8 +81,8 @@ class MultimodalPCAModel(nn.Module):
             nn.SiLU(),
             nn.Linear(int(cfg.imagination_ffn_dim), cfg.d_model, bias=False),
         )
-        self.self_attn_gate = nn.Parameter(torch.tensor(float(cfg.imagination_update_scale)))
-        self.ffn_gate = nn.Parameter(torch.tensor(float(cfg.imagination_update_scale)))
+        self.self_attn_gate = nn.Parameter(torch.logit(torch.tensor(float(cfg.imagination_update_scale)), eps=1e-6))
+        self.ffn_gate = nn.Parameter(torch.logit(torch.tensor(float(cfg.imagination_update_scale)), eps=1e-6))
 
         self.final_norm = RMSNorm(cfg.d_model, eps=cfg.rms_eps)
         self.lm_head = nn.Linear(cfg.d_model, cfg.vocab_size, bias=False)
@@ -134,32 +137,40 @@ class MultimodalPCAModel(nn.Module):
         pixel_values: Optional[torch.Tensor],
         audio_values: Optional[torch.Tensor],
         video_values: Optional[torch.Tensor],
-    ) -> torch.Tensor:
-        pieces = []
+        attention_mask, media_present,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        pieces, masks = [], []
         if input_ids is not None:
             pieces.append(self._encode_text(input_ids))
-        if pixel_values is not None:
-            pieces.append(self._encode_image(pixel_values))
-        if audio_values is not None:
-            pieces.append(self._encode_audio(audio_values))
-        if video_values is not None:
-            pieces.append(self._encode_video(video_values))
+            masks.append(torch.zeros_like(input_ids, dtype=torch.bool) if attention_mask is None
+                         else attention_mask == 0)
+        for name, values, encode in (
+            ("pixel_values", pixel_values, self._encode_image),
+            ("audio_values", audio_values, self._encode_audio),
+            ("video_values", video_values, self._encode_video),
+        ):
+            if values is not None:
+                tokens = encode(values)
+                pieces.append(tokens)
+                present = media_present.get(name)
+                masks.append(torch.zeros(tokens.shape[:2], dtype=torch.bool, device=tokens.device)
+                             if present is None else ~present.bool()[:, None].expand(-1, tokens.size(1)))
         if not pieces:
             raise ValueError("at least one modality input must be provided")
-        return torch.cat(pieces, dim=1)
+        return torch.cat(pieces, dim=1), torch.cat(masks, dim=1)
 
-    def _run_encoder(self, x: torch.Tensor) -> torch.Tensor:
+    def _run_encoder(self, x: torch.Tensor, mask) -> torch.Tensor:
         for block in self.encoder:
-            x = block(x, key_padding_mask=None, causal=False)
+            x = block(x, key_padding_mask=mask, causal=False)
         return x
 
-    def _run_latents(self, source_states: torch.Tensor) -> tuple[torch.Tensor, dict, dict]:
+    def _run_latents(self, source_states: torch.Tensor, mask) -> tuple[torch.Tensor, dict, dict]:
         latents = self.latent_seed.expand(source_states.size(0), -1, -1)
-        latents = latents + self.source_to_latent(latents, source_states, source_states, need_weights=False)[0]
+        latents = latents + self.source_to_latent(self.latent_norm_1(latents), source_states, source_states, key_padding_mask=mask, need_weights=False)[0]
         anchor = latents
         step_delta_squares = []
         step_delta_norms = []
-        for step_idx in range(max(self.cfg.imagination_steps, 1)):
+        for step_idx in range(self.cfg.imagination_steps):
             prev = latents
             scale = self.cfg.imagination_step_decay ** step_idx
             z_norm = self.latent_norm_1(latents)
@@ -206,13 +217,13 @@ class MultimodalPCAModel(nn.Module):
         }
         return latents, stats, aux
 
-    def _decode_text(self, decoder_input_ids: torch.Tensor, latents: torch.Tensor) -> torch.Tensor:
+    def _decode_text(self, decoder_input_ids: torch.Tensor, latents: torch.Tensor, mask) -> torch.Tensor:
         x = self._encode_text(decoder_input_ids)
         for block in self.decoder:
             x = block(
                 x,
                 latents=latents,
-                self_key_padding_mask=None,
+                self_key_padding_mask=mask,
                 memory_key_padding_mask=None,
                 cross_causal=False,
             )
@@ -233,23 +244,30 @@ class MultimodalPCAModel(nn.Module):
         audio_values: Optional[torch.Tensor] = None,
         video_values: Optional[torch.Tensor] = None,
         output_modalities: tuple[str, ...] = ("text",),
+        media_present: Optional[dict] = None,
     ) -> dict:
-        del attention_mask, position_ids, aux_alpha_override, decoder_attention_mask
-        source_states = self._encode_sources(
+        del position_ids, aux_alpha_override
+        source_states, mask = self._encode_sources(
+            attention_mask=attention_mask, media_present=media_present or {},
             input_ids=input_ids,
             pixel_values=pixel_values,
             audio_values=audio_values,
             video_values=video_values,
         )
-        source_states = self._run_encoder(source_states)
-        latents, stats, aux_losses = self._run_latents(source_states)
+        source_states = self._run_encoder(source_states, mask)
+        latents, stats, aux_losses = self._run_latents(source_states, mask)
 
         out = {}
         if "text" in output_modalities:
             text_ids = decoder_input_ids if decoder_input_ids is not None else input_ids
             if text_ids is None:
                 raise ValueError("text output requires input_ids or decoder_input_ids")
-            logits = self._decode_text(text_ids, latents)
+            if labels is not None and decoder_input_ids is None:
+                raise ValueError("Provide separate decoder targets for multimodal training")
+            if decoder_input_ids is None:
+                decoder_attention_mask = attention_mask
+            padding = None if decoder_attention_mask is None else decoder_attention_mask == 0
+            logits = self._decode_text(text_ids, latents, padding)
             out["logits"] = logits
             if labels is not None:
                 shift_logits = logits[..., :-1, :].contiguous()
