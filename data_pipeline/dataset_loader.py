@@ -31,28 +31,19 @@ class PackedSequenceDataset(Dataset):
             self._offsets.append(total)
             total += int(shard.shape[0])
         self.total_sequences = total
+        if not total or any(arr.ndim != 2 or arr.shape[1] != self.seq_len for arr in self._shards):
+            raise ValueError("Packed dataset is empty or inconsistent with manifest")
 
     def _resolve_shard_path(self, shard_info: dict) -> Path:
-        raw_path = Path(shard_info["path"])
-        if raw_path.parent != Path(".") and raw_path.exists():
-            return raw_path
-
-        # Portable fallback: reuse the shard filename relative to the manifest directory.
-        candidate = self.manifest_path.parent / raw_path.name
-        if candidate.exists():
-            return candidate
-
-        # Secondary fallback: if output_dir exists in config, try that too.
-        output_dir = self.manifest.get("config", {}).get("output_dir")
-        if output_dir:
-            output_candidate = Path(output_dir) / raw_path.name
-            if output_candidate.exists():
-                return output_candidate
-
-        raise FileNotFoundError(
-            f"Shard file not found. Tried manifest path '{raw_path}', "
-            f"manifest-relative path '{candidate}', and output-dir fallback '{output_dir}'."
-        )
+        # Historic manifests use Windows paths. Shards are co-located with their manifest.
+        base = self.manifest_path.resolve().parent
+        filename = Path(str(shard_info["path"]).replace(chr(92), "/")).name
+        candidate = (base / filename).resolve()
+        if candidate.parent != base or candidate.suffix != ".npy":
+            raise ValueError("Expected a local NumPy shard")
+        if not candidate.is_file():
+            raise FileNotFoundError(candidate)
+        return candidate
 
     def __len__(self) -> int:
         return self.total_sequences
