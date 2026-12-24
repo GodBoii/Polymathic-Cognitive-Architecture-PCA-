@@ -8,12 +8,21 @@ import shutil
 import tempfile
 
 
-DEFAULT_PRESETS = [
-    "train/presets/ablation_three_phase_v5_base.json",
-    "train/presets/ablation_three_phase_v5_low_aux.json",
-    "train/presets/ablation_three_phase_v5_low_norm.json",
-    "train/presets/ablation_three_phase_v5_higher_update.json",
-]
+def clean_presets():
+    """Derive depth controls from the same local dataset and optimizer settings."""
+    base = Path("train/presets/clean_local.json")
+    root = Path("train/runs/depth") / datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    root.mkdir(parents=True)
+    presets = []
+    for depth in (0, 1, 4):
+        cfg = json.loads(base.read_text(encoding="utf8"))
+        cfg["Model_Architecture"]["imagination_steps"] = depth
+        cfg["Paths"]["run_log"] = str(root / f"depth_{depth}.jsonl")
+        cfg["Paths"]["checkpoint_dir"] = str(root / f"checkpoints_{depth}")
+        path = root / f"depth_{depth}.json"
+        path.write_text(json.dumps(cfg, indent=2), encoding="utf8")
+        presets.append(path)
+    return presets
 
 
 def parse_args() -> argparse.Namespace:
@@ -24,7 +33,7 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Archive existing ablation run logs/checkpoints before launching so comparisons stay clean.",
     )
-    parser.add_argument("--presets", nargs="*", default=DEFAULT_PRESETS)
+    parser.add_argument("--presets", nargs="+")
     return parser.parse_args()
 
 
@@ -85,7 +94,8 @@ def archive_previous_run_artifacts(preset_path: Path) -> dict[str, str] | None:
 def main() -> None:
     args = parse_args()
     summary = []
-    for preset in args.presets:
+    presets = args.presets or clean_presets()
+    for preset in presets:
         preset_path = Path(preset)
         if not preset_path.exists():
             print(json.dumps({"event": "skip_missing_preset", "preset": str(preset_path)}))
@@ -119,6 +129,8 @@ def main() -> None:
         )
 
     print(json.dumps({"event": "ablation_summary", "results": summary}, indent=2))
+    if len(summary) != len(presets):
+        raise SystemExit("One or more ablations failed")
 
 
 if __name__ == "__main__":
