@@ -46,7 +46,8 @@ def main() -> None:
     video = torch.randn(batch, 3, cfg.video_channels, 32, 32, device=device)
 
     out = model(
-        input_ids=text,
+        input_ids=torch.randint_like(text, high=cfg.vocab_size),
+        decoder_input_ids=text,
         labels=text,
         pixel_values=image,
         audio_values=audio,
