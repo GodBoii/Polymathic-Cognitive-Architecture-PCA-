@@ -16,6 +16,7 @@ class PCAModel(nn.Module):
         super().__init__()
         self.cfg = cfg
         self.embed_tokens = nn.Embedding(cfg.vocab_size, cfg.d_model)
+        nn.init.normal_(self.embed_tokens.weight, std=0.02)
         self.layers = nn.ModuleList([TransformerBlock(cfg, layer_idx=i) for i in range(cfg.n_layers)])
         self.final_norm = RMSNorm(cfg.d_model, eps=cfg.rms_eps)
         self.imagination_block = LatentImaginationBlock(cfg) if cfg.use_imagination and cfg.imagination_steps > 0 else None
