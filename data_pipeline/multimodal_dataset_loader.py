@@ -146,6 +146,10 @@ class MultimodalJSONLDataset(Dataset):
         row = self.rows[index]
         source_text = row.get("text") or row.get("prompt") or row.get("input_text") or ""
         target_text = row.get("target_text") or row.get("answer") or row.get("caption") or source_text
+        if row.get("task") == "caption" and (
+            not target_text.strip() or target_text.strip() == source_text.strip()
+        ):
+            raise ValueError("Caption target missing or present in source. Rebuild the manifest.")
         input_ids = self._encode(str(source_text))
         decoder_input_ids = self._encode(str(target_text))
         labels = decoder_input_ids.clone()
@@ -181,6 +185,7 @@ def multimodal_collate(batch: Iterable[dict[str, Any]]) -> dict[str, Any]:
         if not present:
             out[key] = None
             continue
+        out[key + "_present"] = torch.tensor([v is not None for v in values])
         prototype = present[0]
         filled = [v if v is not None else torch.zeros_like(prototype) for v in values]
         out[key] = torch.stack(filled, dim=0)
