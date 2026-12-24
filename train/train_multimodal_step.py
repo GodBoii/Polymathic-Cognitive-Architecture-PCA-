@@ -14,7 +14,6 @@ if str(PROJECT_ROOT) not in sys.path:
 from data_pipeline.multimodal_dataset_loader import create_multimodal_dataloader
 from model_core import build_model
 from model_core.config import ModelConfig
-from train.muon import Muon
 from train.train_step import autocast_context, parameter_counts, resolve_runtime_device_and_precision, save_checkpoint
 
 
@@ -121,7 +120,7 @@ def main() -> None:
         drop_last=False,
     )
     data_iter = iter(loader)
-    optimizer = Muon(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     scaler = torch.amp.GradScaler("cuda", enabled=device.startswith("cuda") and args.precision == "fp16")
     total_tokens = 0
     start = time.perf_counter()
@@ -145,6 +144,7 @@ def main() -> None:
                 pixel_values=batch.get("pixel_values"),
                 audio_values=batch.get("audio_values"),
                 video_values=batch.get("video_values"),
+                media_present={k.removesuffix("_present"): v for k, v in batch.items() if k.endswith("_present")},
                 return_aux_losses=True,
                 return_router_stats=True,
             )
@@ -163,6 +163,8 @@ def main() -> None:
             else:
                 optimizer.step()
         else:
+            if scaler.is_enabled():
+                scaler.update()
             print(json.dumps({"event": "non_finite_gradients", "step": step + 1, "grad_norm": float(grad_norm.item())}))
 
         total_tokens += int(batch["labels"].ne(-100).sum().item())
