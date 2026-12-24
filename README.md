@@ -1,4 +1,20 @@
-# PCA: Progressive Cognitive Architecture
+# PCA — Polymathic Cognitive Architecture
+
+## Local research results
+
+[Read the controlled experiments and reproduction guide](research/revival.md) · [Inspect per-run measurements](research/revival_results.json)
+
+The standard latent workspace showed no improvement over simpler text controls in the short local run. A separate structured workspace learned to follow explicit object references using an address-matching objective. It generalized from one to three training links to held-out chains up to 20 links. It accepts structured facts, not free-form text.
+
+Try the local checkpoint from the project root. On a fresh clone, follow the research guide to train it first.
+
+```powershell
+python scripts/query_world.py train/runs/structured/aligned.42.0.pt
+```
+
+Start text experiments with `data_pipeline/build_clean_splits.py` and `train/presets/clean_local.json`. The older v5 presets and examples below are historical. Their tokenizer and evaluation splits are unsuitable for reproducing the new runs.
+
+## Original architecture notes
 
 A research-oriented transformer language model implementation featuring multiple attention mechanisms, hierarchical mixture-of-experts routing, and a recursive cognitive processing block.
 
