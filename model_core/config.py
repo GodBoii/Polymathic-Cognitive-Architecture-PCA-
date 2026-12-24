@@ -132,6 +132,8 @@ class ModelConfig:
             raise ValueError("n_kv_heads must be > 0")
         if not _is_multiple(self.d_model, self.n_heads):
             raise ValueError("d_model must be divisible by n_heads")
+        if self.architecture_kind == "autoregressive_pca" and self.head_dim % 2:
+            raise ValueError("Rotary attention needs an even head dimension")
         if not _is_multiple(self.n_heads, self.n_kv_heads):
             raise ValueError("n_heads must be divisible by n_kv_heads")
         if self.max_seq_len <= 0:
