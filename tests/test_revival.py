@@ -88,6 +88,23 @@ class Revival(unittest.TestCase):
         self.assertEqual(hashes[0, 3], hashes[1, 23])
         self.assertNotEqual(hashes[0, 4], hashes[1, 24])
 
+    def test_rotary_offset(self):
+        from attention_modules.gqa_rope.rope import RotaryEmbedding, apply_rotary_pos_emb
+        rope = RotaryEmbedding(8, 16)
+        cos, sin = rope(3, torch.device("cpu"), torch.float32, torch.tensor([[5, 6, 7]]))
+        x = torch.randn(1, 1, 3, 8)
+        rotated, _ = apply_rotary_pos_emb(x, x, cos, sin)
+        torch.testing.assert_close(x.norm(dim=-1), rotated.norm(dim=-1))
+        with self.assertRaises(ValueError):
+            rope(1, torch.device("cpu"), torch.float32, torch.tensor([[16]]))
+
+    def test_media_boundary(self):
+        from data_pipeline.multimodal_dataset_loader import _resolve_path
+        root = Path.cwd()
+        with self.assertRaises(ValueError):
+            _resolve_path("../outside.jpg", root, root)
+        self.assertEqual(_resolve_path("image.jpg", root, root), root / "image.jpg")
+
     def test_muon_shapes(self):
         for x in (torch.randn(12, 32), torch.randn(32, 12)):
             z = x / (x.norm() + 1e-6)
