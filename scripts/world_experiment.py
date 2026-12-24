@@ -53,10 +53,10 @@ def data(seed, steps, batch, device):
 
 
 class Direct(nn.Module):
-    def __init__(self, width, layers):
+    def __init__(self, width, layers, vocab=12, length=9):
         super().__init__()
-        self.tokens = nn.Embedding(12, width)
-        self.pos = nn.Parameter(torch.randn(1, 9, width) * .02)
+        self.tokens = nn.Embedding(vocab, width)
+        self.pos = nn.Parameter(torch.randn(1, length, width) * .02)
         nn.init.normal_(self.tokens.weight, std=.02)
         self.blocks = nn.Sequential(*[
             nn.TransformerEncoderLayer(width, 4, width * 2, dropout=0, batch_first=True,
@@ -68,19 +68,19 @@ class Direct(nn.Module):
         return self.head(self.blocks(self.tokens(x) + self.pos)[:, 0])
 
 
-def make_model(kind, width=48):
+def make_model(kind, width=48, objects=OBJECTS):
     if kind.startswith("direct"):
         return Direct(width, int(kind[6:]))
-    cfg = ModelConfig(architecture_kind="three_phase", vocab_size=16, d_model=width,
+    cfg = ModelConfig(architecture_kind="three_phase", vocab_size=objects+8, d_model=width,
                       n_heads=4, n_kv_heads=2, n_layers=2, encoder_layers=1, decoder_layers=1,
-                      max_seq_len=9, ffn_dim=2*width, imagination_ffn_dim=2*width,
+                      max_seq_len=objects+1, ffn_dim=2*width, imagination_ffn_dim=2*width,
                       imagination_num_latents=8, imagination_steps=int(kind), imagination_heads=4,
                       three_phase_encoder_causal=False, three_phase_causal_latent_workspace=False,
                       three_phase_share_encoder_decoder=False, imagination_update_scale=.5)
     return ThreePhasePCAModel(cfg)
 
 
-def predict(model, x, swap=False):
+def predict(model, x, swap=False, objects=OBJECTS):
     if isinstance(model, Direct):
         return model(x)
     # Same encoder, workspace and decoder as forward, omitting telemetry and auxiliary losses.
@@ -90,9 +90,9 @@ def predict(model, x, swap=False):
     z = model._refine_latents(z, z)[0]
     if swap:
         z = z.roll(1, 0)
-    bos = torch.full_like(x[:, :1], 12)
+    bos = torch.full_like(x[:, :1], objects+ROOMS)
     decoded = model._run_decoder(model._embed(bos), z, None, None, False)
-    return model.lm_head(model.final_norm(decoded))[:, 0, 8:12]
+    return model.lm_head(model.final_norm(decoded))[:, 0, objects:objects+ROOMS]
 
 
 def run(kind, seed, args, train, test):
