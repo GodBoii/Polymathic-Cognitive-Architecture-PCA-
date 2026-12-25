@@ -4,7 +4,7 @@ import re
 
 import torch
 
-from model_core.event_reader import PRONOUNS
+from model_core.event_reader import FILLERS, INDEX, PRONOUNS
 from model_core.language_workspace import CAPACITY, ROOMS
 
 
@@ -109,6 +109,12 @@ class Timeline:
             raise ValueError("Too many named entities")
         edges = self.states[-1].copy()
         hidden = set(self.hidden[-1])
+        if event.source:
+            if event.source not in ROOMS:
+                raise ValueError("Starting location must be a supported room")
+            known_room, _ = self.retrieval.locate(edges, x)
+            if known_room and known_room != event.source:
+                raise ValueError("Starting room contradicts known location")
         if event.empty and x in edges.values():
             raise ValueError("Container described as empty still has contents")
         if op == "place" and x in self.people and y not in ROOMS:
@@ -172,6 +178,15 @@ class Timeline:
 
     def interpret(self, reader, text):
         """Resolve a fully named reference to an event, rejecting repeated matches."""
+        relative = re.fullmatch(r"where was (?:the )?([a-z][a-z0-9_-]*) "
+                                r"(one|two|three|[0-9]{1,3}) (?:actions?|events?) ago",
+                                text.strip().lower().rstrip("?"))
+        if relative:
+            name, amount = relative.groups()
+            n = int(amount) if amount.isdigit() else {"one": 1, "two": 2, "three": 3}[amount]
+            if not 1 <= n <= len(self.events):
+                raise ValueError("Relative time outside story")
+            return Question(name, "before", len(self.events)-n+1)
         try:
             return question(text)
         except ValueError:
@@ -219,14 +234,41 @@ class Timeline:
                      hidden=sorted(self.hidden[i])) for i, event in enumerate(self.events, 1)]
 
 
+def normalize_names(story, queries):
+    """Resolve explicit story-wide aliases and limited adjective-noun names."""
+    colors = r"red|blue|green|black|yellow|white"
+    def compound(text):
+        return re.sub(rf"\b({colors})\s+([a-z][a-z0-9_-]*)\b", r"\1_\2", text.lower())
+
+    aliases, clauses = {}, []
+    reserved = set(ROOMS) | set(INDEX) | FILLERS | PRONOUNS | {"it"}
+    for clause in compound(story).split("."):
+        match = re.fullmatch(r"(?:the )?([a-z][a-z0-9_-]*) is (?:also )?called ([a-z][a-z0-9_-]*)",
+                             clause.strip())
+        if not match:
+            clauses.append(clause)
+            continue
+        name, alias = match.groups()
+        if (name in reserved or alias in reserved or alias in aliases or name == alias
+                or name in aliases or alias in aliases.values()):
+            raise ValueError("Invalid or conflicting alias")
+        aliases[alias] = name
+
+    def bind(text):
+        return re.sub(r"[a-z][a-z0-9_-]*", lambda m: aliases.get(m[0], m[0]), text)
+    return bind(".".join(clauses)), [bind(compound(q)) for q in queries], aliases
+
+
 @torch.no_grad()
 def ask(reader, renderer, retrieval, story, queries, pronouns=None):
-    timeline = Timeline(retrieval, pronouns)
+    story, normalized, aliases = normalize_names(story, queries)
+    bindings = {aliases.get(name, name): value for name, value in (pronouns or {}).items()}
+    timeline = Timeline(retrieval, bindings)
     for event in reader.read(story):
         timeline.apply(event)
     answers = []
-    for text in queries:
-        q = timeline.interpret(reader, text)
+    for text, canonical in zip(queries, normalized):
+        q = timeline.interpret(reader, canonical)
         result = timeline.query(q)
         name, room = result["name"], result["room"]
         if room:
@@ -235,5 +277,5 @@ def ask(reader, renderer, retrieval, story, queries, pronouns=None):
                 response = response.replace(" is ", " was ", 1)
         else:
             response = f"The location of {name} is unknown."
-        answers.append(dict(question=text, answer=response, **result))
-    return dict(events=timeline.trace(), answers=answers)
+        answers.append(dict(question=text, answer=response.replace("_", " "), **result))
+    return dict(aliases=aliases, events=timeline.trace(), answers=answers)
