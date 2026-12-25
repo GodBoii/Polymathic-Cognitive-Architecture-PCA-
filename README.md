@@ -1,10 +1,28 @@
 # PCA — Polymathic Cognitive Architecture
 
-## Local research results
+## Ask a question about a short story
+
+A supervised reader now converts controlled English location statements into memory entries. The trained workspace follows references and a small decoder writes a sentence. The demo accepts up to 20 objects and four rooms. It has been evaluated on synthetic grammar, with single-word names and one location per object.
+
+[Setup, input rules, example output and detailed findings](research/language_workspace.md) · [Per-seed results](research/language_results.jsonl) · [Progress](progress.md)
+
+On the original machine, run the last command directly. On a fresh clone, run the setup once from the repository root.
+
+```powershell
+python -m pip install -r requirements.txt
+New-Item -ItemType Directory -Force train/runs/structured
+python scripts/replay_experiment.py --align --output train/runs/structured/aligned.jsonl
+python scripts/language_experiment.py
+python scripts/language_experiment.py --ask "The box holds the pouch. The cart is in the kitchen. The ball is inside the pouch. The crate contains the box. The cart holds the crate. Where is the ball?"
+```
+
+The demo returned “ball is in the kitchen.” after five reads. Across the fresh transfer set, all three seeds produced the correct sentence at every tested depth. A separate unfamiliar question form caused 1,326 rejections before a vocabulary constraint was applied. The report includes those failures and distinguishes learned behavior from the supplied rules.
+
+## Earlier structured and text experiments
 
 [Read the controlled experiments and reproduction guide](research/revival.md) · [Inspect per-run measurements](research/revival_results.json)
 
-The standard latent workspace showed no improvement over simpler text controls in the short local run. A separate structured workspace learned to follow explicit object references using an address-matching objective. It generalized from one to three training links to held-out chains up to 20 links. It accepts structured facts, not free-form text.
+The standard latent workspace showed no improvement over simpler text controls in the short local run. A separate structured workspace learned to follow explicit object references using an address-matching objective. It generalized from one to three training links to held-out chains up to 20 links. That experiment supplied structured facts directly. The language demo above adds a separate reader and renderer.
 
 Try the local checkpoint from the project root. On a fresh clone, follow the research guide to train it first.
 
