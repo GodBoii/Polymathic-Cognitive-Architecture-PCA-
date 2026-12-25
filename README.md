@@ -1,5 +1,22 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Learning to plan
+
+PCA can now rank subgoals learned from primitive demonstrations, predict mission success, reuse mined action patterns and simulate the most promising alternatives. The new experiment also tests inspection of missing locations and transfer from ring maps to line and star maps.
+
+[Training, results and reproduction](research/learning_to_plan.md) · [Layout audit](research/layout_transfer.jsonl) · [Progress log](progress.md)
+
+On the original machine run these commands. For a fresh clone follow the [checkpoint setup](research/learning_to_plan.md#reproduction) first.
+
+```powershell
+python scripts/learned_delivery.py
+python scripts/learned_delivery.py --mode value
+python scripts/learned_delivery.py --hide crate --prior '{"garden":0.8,"hall":0.2}' --regime certain --budget 20
+python scripts/planning_summary.py
+```
+
+Full learned lookahead completed 902 of 1,080 visible missions compared with 839 for imitation alone. On the stricter set of held-out layout structures it completed 99 of 144, while the earlier search planner completed 104. The learned compute gate showed little advantage over a random allocation. These results apply to a simulator with a supplied action vocabulary, map and goal representation.
+
 ## Autonomous hierarchical planning
 
 Give the simulator delivery goals and a turn budget. PCA chooses which targets to group, what to carry, which route to take and how to recover from unsuccessful actions. The hierarchy and map are supplied. The planner uses learned state transitions and can retain experience across missions.
