@@ -43,6 +43,20 @@ CASES = [
     ("alias", "challenge", "The suitcase is also called luggage. Pat carries suitcase to garden.",
      "Where is luggage?", "garden", {}),
     ("multiword", "challenge", "The red ball is in the hall.", "Where is the red ball?", "hall", {}),
+    ("combined", "transfer", "The blue crate is called cargo. The white stone is in cargo. "
+     "Cargo is taken by Lee from the office to the kitchen. They put it down. They enter the hall.",
+     "Where is the white stone?", "kitchen", {}),
+    ("alias_time", "transfer", "The red pouch is also called kit. Kai moves kit to garden. "
+     "Kai moves kit to hall. Kai moves kit to kitchen.",
+     "Where was the red pouch two events ago?", "garden", {}),
+    ("passive_history", "transfer", "Key is in bag. Bag is moved by Sam to office. "
+     "Sam moves bag to kitchen.", "Where was key after Sam moved bag to office?", "office", {}),
+    ("wrong_origin", "transfer", "Coin is in garden. Sam takes coin from office to hall.",
+     "Where is coin?", "reject", {}),
+    ("alias_conflict", "transfer", "Case is called kit. Box is called kit. Box is in hall.",
+     "Where is kit?", "reject", {}),
+    ("temporal_range", "transfer", "Sam takes bag to office.",
+     "Where was bag three events ago?", "reject", {}),
     ("relative", "challenge", "John carries box to hall. He moved it to garden.",
      "Where was box two actions ago?", None, {}),
 ]
