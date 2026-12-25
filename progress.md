@@ -1,8 +1,26 @@
 # PCA progress log
 
+## December 24, 2026 · Dynamic world understanding
+
+**Current milestone** — [Run the temporal demo](research/dynamic_world.md). The example now separates the ball from its old container and answers questions about both its previous and current rooms. Use `python scripts/query_dynamic.py --trace` on the original machine.
+
+| Stage | Result |
+|---|---|
+| Read actions | Trained three 13,030-parameter CPU event readers on single clauses. Predictions cover ten actions and actor, object and destination roles. |
+| Track changes | Added independent snapshots, transfers, drops, removals, hidden objects, loss and recovery, source validation and cycle checks. |
+| Resolve references | Added object focus, compatible personal pronouns, coordinated actions, explicit name aliases, color modifiers and limited passive forms. |
+| Answer time questions | Added first known and previous distinct rooms, numbered snapshots, named anchor events and relative time. Incomplete location paths return unknown. |
+| Test temporal memory | Generated 2,112 stories and 8,640 questions per seed. Across seeds, 25,920 of 25,920 matched. In randomized 52-event histories, using only the latest state scored 35.22% on historical queries against 100% with snapshots. |
+| Investigate errors | Development probes progressed from 66/81 to 96/99 to 99/99 as wording support expanded. Separate hand-written stories reached 8/12 per seed. Four unsupported phrasings were rejected. |
+| Verify | All 22 regression tests passed locally. Retraining reproduced all three event-reader weight sets exactly. The upstream language renderer and addressed retrieval weights stayed frozen. |
+
+[Full experiment and limitations](research/dynamic_world.md) · [Generated results](research/dynamic_results.jsonl) · [Initial probes](research/dynamic_probes_initial.jsonl) · [Intermediate probes](research/dynamic_probes_intermediate.jsonl) · [Final probes](research/dynamic_probes.jsonl) · [Separate phrasing audit](research/dynamic_holdout.jsonl)
+
+The benchmark demonstrates working temporal updates under supplied rules. It does not show that the model learned those rules independently. The open problem is reliable interpretation outside the training grammar. A fair next experiment would compare the learned reader to a rule-only parser on unseen human-written stories.
+
 ## December 24, 2026 · Language interface
 
-**Current milestone** — A user can enter shuffled location facts and a question as short sentences. The model extracts relations, follows them in a frozen workspace and produces a sentence. See the [full protocol](research/language_workspace.md) and [raw language results](research/language_results.jsonl).
+**Earlier milestone** — A user can enter shuffled location facts and a question as short sentences. The model extracts relations, follows them in a frozen workspace and produces a sentence. See the [full protocol](research/language_workspace.md) and [raw language results](research/language_results.jsonl).
 
 | Stage | Implemented and checked |
 |---|---|
@@ -13,7 +31,7 @@
 | Transfer | All seeds got every paired answer right on fresh worlds and six new fact forms with three new question forms. The unmasked model also passed this set. On 20 links a single read scored 24.80%, adaptive reading scored 100%. |
 | Verification | Fifteen regression tests passed. Repeated CPU training reproduced the three reader checkpoints exactly. Manual cases covered changed rooms, interleaved questions, unresolved facts, contradictions and cycles. |
 
-The measured task assumes one outgoing relation per object and four known terminal rooms. The original general text model still has no demonstrated benefit from extra refinement. The next research question is whether the reader can update a location over time, link aliases and decline questions when evidence is insufficient.
+The measured task assumes one outgoing relation per object and four known terminal rooms. The original general text model still has no demonstrated benefit from extra refinement. The dynamic stage above extends this prototype with updates, aliases and explicit unknown responses.
 
 ## December 24, 2026 · Local revival
 
