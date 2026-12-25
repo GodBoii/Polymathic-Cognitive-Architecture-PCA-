@@ -46,6 +46,13 @@ class Event:
     item: str = ""
     target: str = ""
     empty: bool = False
+    source: str = ""
+
+
+BASE_VERBS = {"enter": "enters", "go": "goes", "walk": "walks", "move": "moves",
+              "carry": "carries", "take": "takes", "drop": "drops", "pick": "picks",
+              "remove": "removes", "give": "gives", "hand": "hands", "hide": "hides",
+              "lose": "loses", "release": "releases", "place": "places", "grab": "grabs"}
 
 
 def encode(words):
@@ -68,13 +75,25 @@ def split_events(text):
             tokens = [INFLECTIONS.get(w, w) for w in words if w not in FILLERS]
             if not tokens:
                 raise ValueError("Missing action")
-            if i and tokens[0] in INDEX:
+            if i and tokens[0] in INDEX.keys() | BASE_VERBS.keys():
                 tokens.insert(0, "they")
+            if len(tokens) > 1 and tokens[0] == "they":
+                tokens[1] = BASE_VERBS.get(tokens[1], tokens[1])
             if len(tokens) == 4 and tokens[1] == "puts" and tokens[-1] == "down":
                 tokens = [tokens[0], "drops", tokens[2]]
             if "empty" in words and (words[-1] == "empty" or words.count("empty") > 1):
                 raise ValueError("Unclear empty modifier")
-            clauses.append((tokens, words[words.index("empty")+1] if "empty" in words else ""))
+            source = ""
+            # Explicitly normalize passive motion and an optional starting room.
+            if (len(tokens) >= 7 and tokens[1] == "is" and tokens[2] in {"carried", "moved", "taken"}
+                    and tokens[3] == "by"):
+                verb = "took" if tokens[2] == "taken" else tokens[2]
+                tokens = [tokens[4], verb, tokens[0], *tokens[5:]]
+            if (len(tokens) == 7 and tokens[1] in {"moves", "moved", "carries", "carried", "takes", "took"}
+                    and tokens[3] == "from" and tokens[5] in {"to", "into"}):
+                source = tokens[4]
+                tokens = tokens[:3] + tokens[5:]
+            clauses.append((tokens, words[words.index("empty")+1] if "empty" in words else "", source))
     if len(clauses) > 100:
         raise ValueError("At most 100 events")
     return clauses
@@ -100,7 +119,7 @@ class EventReader(nn.Module):
     @torch.no_grad()
     def read_many(self, texts):
         stories = [split_events(text) for text in texts]
-        patterns = list(dict.fromkeys(tuple(encode(words)) for story in stories for words, _ in story))
+        patterns = list(dict.fromkeys(tuple(encode(words)) for story in stories for words, _, _ in story))
         if not patterns:
             return [[] for _ in stories]
         actions, roles = self(torch.tensor(patterns))
@@ -110,7 +129,7 @@ class EventReader(nn.Module):
 
     def _bind(self, clauses, lookup):
         events = []
-        for words, empty in clauses:
+        for words, empty, source in clauses:
             confidence, label, tags = lookup[tuple(encode(words))]
             if confidence < .8:
                 raise ValueError("Uncertain action")
@@ -127,7 +146,7 @@ class EventReader(nn.Module):
             if set(mentions) not in valid:
                 raise ValueError("Incomplete action")
             event = Event(action, mentions.get("A", ""), mentions.get("X", ""),
-                          mentions.get("Y", ""), bool(empty))
+                          mentions.get("Y", ""), bool(empty), source)
             if empty and empty != event.item:
                 raise ValueError("Only the affected object can be described as empty")
             events.append(event)
