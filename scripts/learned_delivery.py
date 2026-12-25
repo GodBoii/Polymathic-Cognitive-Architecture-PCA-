@@ -37,6 +37,8 @@ def run(args):
         masked[index] = len(state)+4
         task = replace(task, initial=tuple(masked))
         prior = {ROOMS.index(k): float(v) for k,v in args.prior.items()}
+        if abs(sum(prior.values())-1.) > 1e-6:
+            raise ValueError("Room probabilities must sum to one")
 
         def sensor(room):
             inspections.append(dict(room=ROOMS[room], found=room == actual))
@@ -51,6 +53,9 @@ def run(args):
         env = DeliveryWorld(task, args.draw, args.regime)
     if len(state)+4 in state:
         raise ValueError("Supply a known room for every object")
+    if len(satisfied(task, state)) == len(task.goals):
+        return dict(complete=True, actions=task.budget-left, observations=inspections,
+                    reason="Goals already satisfied", total_simulations=0)
     selected = args.mode
     routing = None
     if args.mode == "budget":
@@ -93,7 +98,7 @@ def main():
     parser.add_argument("--regime", choices=("normal", "reversed", "certain"), default="normal")
     parser.add_argument("--map", choices=("ring", "line", "star"), default="ring")
     parser.add_argument("--mode", choices=("greedy", "budget", "value", "lookahead", "adaptive", "primitive", "no_value"),
-                        default="adaptive")
+                        default="lookahead")
     parser.add_argument("--hide", help="Withhold an outer object's starting room from the planner")
     parser.add_argument("--inspection", choices=("belief", "nearest", "ratio"), default="belief")
     parser.add_argument("--prior", type=json.loads, default={r:.25 for r in ROOMS})
