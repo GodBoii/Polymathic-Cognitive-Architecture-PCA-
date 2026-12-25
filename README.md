@@ -1,5 +1,21 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Autonomous hierarchical planning
+
+Give the simulator delivery goals and a turn budget. PCA chooses which targets to group, what to carry, which route to take and how to recover from unsuccessful actions. The hierarchy and map are supplied. The planner uses learned state transitions and can retain experience across missions.
+
+[Design, local setup and evaluation](research/hierarchical_planning.md) · [Progress](progress.md) · [Per-mission measurements](research/hierarchy_final.jsonl)
+
+On the original machine, run a normal delivery and then force a detour. A fresh clone needs the [local checkpoints](research/hierarchical_planning.md#reproduction).
+
+```powershell
+python scripts/autonomous_delivery.py
+python scripts/autonomous_delivery.py --regime certain --jam door/0-1/loaded
+python scripts/summarize_hierarchy.py
+```
+
+The fresh planner completed 224 of 288 simulated missions. Retaining experience and discounting older observations raised that total to 242. Verified strategy reuse reduced search expansions by 12.2% in a separate experiment. These results concern a four-room domain with explicit goals and observable failures.
+
 ## Predict and compare possible actions
 
 PCA now has a separate learned transition model. It predicts changes to a structured location graph and compares candidate deliveries before acting. The local demo follows a key inside two containers. One observer misses a move. Changing the price of the safe pickup changes which plan the model recommends.
