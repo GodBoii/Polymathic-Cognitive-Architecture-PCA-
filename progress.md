@@ -1,8 +1,25 @@
 # PCA progress log
 
+## December 25, 2026 · Autonomous hierarchical planning
+
+**Current milestone** — [Run the new delivery agent](research/hierarchical_planning.md). Provide goals and initial facts. The agent generates its own options, simulates success and failure branches, executes actions in a toy environment and revises its plan after feedback.
+
+| Stage | Local result |
+|---|---|
+| Generate subgoals | Three delivery goals can share enclosing containers or require separate destinations. The planner searches ordering, cargo and routes. |
+| Compare risks and repair plans | Fresh risk-aware planning completed 224 of 288 trials. Risk-blind search completed 184. Stopping at the first failure completed 68. |
+| Learn from repeated missions | Retaining counts and discounting earlier outcomes completed 242. It gained 26 paired wins and lost eight relative to fresh planning. Strategy tie-breaks in isolation improved the total by only one. |
+| Reuse successful subplans | A same-material cargo collision surfaced in testing. Adding goal coverage and nesting depth fixed it. Reruns showed 12.2% fewer search expansions with identical outcomes in 144 paired missions. |
+| Stress recovery | All 36 forced jams were overcome. All 72 shuffled English inputs passed both nominal and obstructed delivery. |
+| Verify | All 37 tests passed. Three CLI runs with the same saved experience completed in seven turns each. The third reused two options. |
+
+[Eight-policy comparison](research/hierarchy_final.jsonl) · [Strategy reuse and recovery](research/strategy_reuse.jsonl) · [Language checks](research/delivery_language.jsonl) · [Reproduction guide](research/hierarchical_planning.md#reproduction)
+
+The existing neural weights stayed frozen. Experience updates context-specific action reliability and successful option counts. Results apply to the supplied four-room simulator. Open questions include whether learned subgoal proposals can match the supplied hierarchy and whether the approach remains useful under partial observations.
+
 ## December 25, 2026 · Learned transitions and planning
 
-**Current milestone** — Run `python scripts/plan_world.py` on the original machine to compare possible deliveries. The [full report](research/learned_dynamics.md) explains the assumptions, results and reproduction steps.
+**Earlier milestone** — Run `python scripts/plan_world.py` on the original machine to compare possible deliveries. The [full report](research/learned_dynamics.md) explains the assumptions, results and reproduction steps.
 
 | Experiment | Outcome |
 |---|---|
