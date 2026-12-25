@@ -122,6 +122,14 @@ Each line records one seed, training step count, suite, constraint setting, dept
 * `exact` requires the entire lowercased answer including the copied name and punctuation. `paired` requires both versions of one world to pass.
 * `rejected` counts input or graph validation failures. They score zero on every accuracy metric. Only `mean_reads_accepted` excludes rejected inputs.
 
+To inspect one result without retraining, run this from the repository root in PowerShell. It selects each seed’s 20-link transfer scores with the grammar constraint enabled.
+
+```powershell
+Get-Content research/language_results.jsonl | ConvertFrom-Json |
+    Where-Object { $_.suite -eq "transfer" -and $_.constrained -and $_.depth -eq 20 } |
+    Select-Object seed, one_read, room, exact, paired, rejected
+```
+
 ## What remains open
 
 The present reader learns clause roles under direct supervision. Exact names, sentence boundaries and terminal semantics are supplied. A stronger follow-up should separate aliases from distinct entities, introduce multiple dated location updates, and score abstention on unanswerable questions. Hold out complete linguistic constructions before tuning and compare against a deterministic parser with the same vocabulary. Keep graph accuracy, counterfactual accuracy and answer quality separate to identify which component fails.
@@ -133,4 +141,3 @@ The present reader learns clause roles under direct supervision. Exact names, se
 * [Language generator, supervision and scoring](../scripts/language_experiment.py)
 * [Structured pretraining](../scripts/replay_experiment.py)
 * [Regression tests](../tests/test_language_workspace.py)
-
