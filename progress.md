@@ -1,8 +1,26 @@
 # PCA progress log
 
+## December 25, 2026 · Learning to plan
+
+**Current milestone** — [Run the learned planner](research/learning_to_plan.md). A neural policy ranks cargo and destination proposals. A learned return score and a frozen transition model support alternative simulations. The previous search planner remains available.
+
+| Stage | Result |
+|---|---|
+| Demonstrations | Primitive breadth-first search solved 400 training tasks. Mining at release boundaries and interrupted skill suffixes yielded four reusable programs. The first pilot lacked a standalone release. A regression test now covers this failure. |
+| Policy and value training | Three CPU seeds produced 4,800 demonstration executions, including 1,969 failures. The policy trained on 43,678 decision records. |
+| Visible evaluation | Imitation completed 839 of 1,080 trials, value ranking 880, and full lookahead 902. Skill commitment used 54.65% fewer decisions than reconsidering every primitive and completed two fewer missions. |
+| Transfer audit | The primary ring test shared 63 of 120 layouts with training when grip materials were ignored. On 48 distinct excluded layouts across three seeds, learned simulation completed 99 of 144 versus 104 for earlier search. |
+| Simulation budget | The first learned gate beat randomized routing by one mission. A second gate used 59.24% fewer simulated alternatives than full lookahead but lost 20 completions across 1,440 trials. |
+| Missing observations | A correct location prior helped, while an inverted prior hurt. Updating counts from inspected locations completed 443 of 600, ahead of 418 with a fixed prior. |
+| Verification | All 45 tests passed locally. Learned planning, value ranking, compute allocation and hidden-source demos ran using local checkpoints. |
+
+[Raw visible and hidden trials](research/learned_missions.jsonl) · [Disjoint layout audit](research/layout_transfer.jsonl) · [Compute allocation](research/planning_budget.jsonl) · [Observation learning](research/observation_learning.jsonl) · [Full report](research/learning_to_plan.md)
+
+The new policy learns from a supplied simulator and shortest demonstrations. The primitive vocabulary, candidate grounding, segmentation boundaries and room sensor remain explicit. The open question is whether a learned gate can outperform simple allocation rules at equal compute on novel layouts.
+
 ## December 25, 2026 · Autonomous hierarchical planning
 
-**Current milestone** — [Run the new delivery agent](research/hierarchical_planning.md). Provide goals and initial facts. The agent generates its own options, simulates success and failure branches, executes actions in a toy environment and revises its plan after feedback.
+**Earlier milestone** — [Run the new delivery agent](research/hierarchical_planning.md). Provide goals and initial facts. The agent generates its own options, simulates success and failure branches, executes actions in a toy environment and revises its plan after feedback.
 
 | Stage | Local result |
 |---|---|
