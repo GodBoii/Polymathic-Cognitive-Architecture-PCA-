@@ -62,6 +62,21 @@ class TransitionTests(unittest.TestCase):
         self.assertEqual(p.tolist(), [[3, 3, 1]])
         self.assertFalse(flags.any())
 
+    def test_empirical_pickup_and_non_pick_rejection(self):
+        model = LearnedDynamics()
+        p = torch.tensor([[2, 3], [2, 3]])
+        flags = torch.zeros_like(p).bool()
+        actions = torch.tensor([[event_tensor("pick", 0, 1, 6, risk)] for risk in (True, False)])
+        # Force unaffected entities to keep their current parents.
+        with torch.no_grad():
+            model.net[-1].bias[0] = 30
+        query = torch.tensor([1, 1])
+        probs = model.forecast(p, flags, actions, query, 0, pickup_rate=.7)
+        torch.testing.assert_close(probs[:, :2], torch.tensor([[.7, .3], [1., 0.]]))
+        actions[:, 0, 0] = 0
+        with self.assertRaises(ValueError):
+            model.forecast(p, flags, actions, query, 0, pickup_rate=.7)
+
     def test_collection_and_independent_oracle(self):
         data = collect(531, 16, 24, 9)
         p, h, events, truth, target_h = data
