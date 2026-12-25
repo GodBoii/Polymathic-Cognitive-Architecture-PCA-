@@ -126,8 +126,20 @@ class Experience:
     @classmethod
     def load(cls, path):
         data = json.loads(Path(path).read_text(encoding="utf8"))
-        if data.pop("version") != 1:
+        if not isinstance(data, dict) or data.pop("version", None) != 1:
             raise ValueError("Unsupported experience schema")
+        if set(data) != {"counts", "strategies", "episodes"} or not isinstance(data["counts"], dict) or not isinstance(data["strategies"], dict):
+            raise ValueError("Malformed experience")
+        if type(data["episodes"]) is not int or data["episodes"] < 0:
+            raise ValueError("Invalid episode count")
+        for pair in data["counts"].values():
+            if not isinstance(pair, list) or len(pair) != 2 or not all(
+                type(n) in (int, float) and 0 <= n < float("inf") for n in pair
+            ):
+                raise ValueError("Invalid success or failure counts")
+        for options in data["strategies"].values():
+            if not isinstance(options, dict) or any(type(k) is not int or k < 0 for k in options.values()):
+                raise ValueError("Invalid strategy records")
         return cls(**data)
 
 
@@ -178,6 +190,10 @@ class Search:
         carried = held(task, state)
         done = satisfied(task, state)
         options = {}
+        if carried is not None and not any(carried in chain(state, obj) for obj, _ in task.goals):
+            # Free the single gripper before trying to deliver unrelated cargo.
+            goal = next((obj for obj, _ in task.goals if obj not in done), None)
+            return () if goal is None else (Option(goal, carried, (Action("drop", carried),)),)
         for goal, dest in task.goals:
             if goal in done:
                 continue
@@ -227,9 +243,38 @@ class Search:
         context = (location(state, task.actor), carried is not None,
                    sorted((location(state, obj), dest, len(chain(state, obj)))
                           for obj, dest in task.goals if obj not in satisfied(task, state)))
-        choice = (task.grips[option.cargo], dict(task.goals)[option.goal],
+        # Distinguish a container from its individual contents even for equal grips.
+        coverage = sorted((room, chain(state, obj).index(option.cargo))
+                          for obj, room in task.goals if option.cargo in chain(state, obj))
+        choice = (task.grips[option.cargo], coverage, dict(task.goals)[option.goal],
                   tuple(step.arg for step in option.steps if step.verb == "walk"))
         return str(context), str(choice)
+
+    def recall(self, initial, horizon):
+        """Check a remembered successful sequence against today's map, risks and budget."""
+        state, left, first = initial, horizon, None
+        while len(satisfied(self.task, state)) < len(self.task.goals):
+            eligible = []
+            for option in self.options(state):
+                context, signature = self.strategy(state, option)
+                count = self.memory.strategies.get(context, {}).get(signature, 0)
+                if count and len(option.steps) <= left:
+                    eligible.append((count, option))
+            for _, option in sorted(eligible, key=lambda pair: -pair[0]):
+                after = state
+                for action in option.steps:
+                    if self.rate(context_key(self.task, after, action)) < .8:
+                        break
+                    after = self.predict(after, action)
+                else:
+                    if satisfied(self.task, after) > satisfied(self.task, state):
+                        first = first or option
+                        left -= len(option.steps)
+                        state = after
+                        break
+            else:
+                return None
+        return first
 
     def decide(self, initial, horizon):
         task = self.task
@@ -266,7 +311,7 @@ class Search:
         return option, value, solve.cache_info().currsize
 
 
-def execute(search, environment, repair=True):
+def execute(search, environment, repair=True, reuse=False):
     """Environment callback returns the observed graph and action outcome."""
     task = search.task
     state = task.initial
@@ -274,8 +319,15 @@ def execute(search, environment, repair=True):
     trace, decisions = [], []
     failures = switches = repairs = recalled = nodes = 0
     previous = None
+    reused = 0
     while len(trace) < task.budget and len(satisfied(task, state)) != len(task.goals):
-        option, value, expanded = search.decide(state, task.budget-len(trace))
+        left = task.budget-len(trace)
+        option = search.recall(state, left) if reuse and not failures else None
+        if option is None:
+            option, value, expanded = search.decide(state, left)
+        else:
+            value, expanded = None, 0
+            reused += 1
         nodes += expanded
         if option is None:
             break
@@ -293,7 +345,7 @@ def execute(search, environment, repair=True):
             trace.append(dict(step=len(trace)+1, goal=option.goal, cargo=option.cargo,
                               action=action.verb, arg=action.arg, context=key,
                               estimated_success=round(search.rate(key), 5),
-                              plan_value=round(value, 5), worked=worked,
+                              plan_value=None if value is None else round(value, 5), worked=worked,
                               predicted=list(predicted), observed=list(observed)))
             search.memory.observe(key, worked)
             search.local_failures[key] = 0 if worked else search.local_failures[key]+1
@@ -308,7 +360,17 @@ def execute(search, environment, repair=True):
         elif not repair:
             break
     success = len(satisfied(task, state)) == len(task.goals)
+    if success:
+        reason = "delivered"
+    elif not repair and failures:
+        reason = "stopped_after_failure"
+    elif len(trace) >= task.budget:
+        reason = "budget_exhausted"
+    elif any(location(state, i) == 4 for i, _ in task.goals):
+        reason = "unknown_location"
+    else:
+        reason = "no_viable_subplan"
     search.memory.finish(decisions, success)
-    return dict(success=success, steps=len(trace), failures=failures, repairs=repairs,
+    return dict(success=success, reason=reason, steps=len(trace), reused=reused, failures=failures, repairs=repairs,
                 switched=switches, recalled=recalled, expanded=nodes,
                 network_calls=search.network_calls, trace=trace, final=state)
