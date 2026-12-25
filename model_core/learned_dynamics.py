@@ -65,7 +65,7 @@ class LearnedDynamics(nn.Module):
         return parents, hidden
 
     @torch.no_grad()
-    def forecast(self, parents, hidden, actions, query, uncertain_index=None):
+    def forecast(self, parents, hidden, actions, query, uncertain_index=None, pickup_rate=None):
         """Terminal room mass for candidate plans with at most one uncertain item write.
 
         Non-branching updates use modal predictions. At the branch, enumerate
@@ -85,6 +85,14 @@ class LearnedDynamics(nn.Module):
             raise ValueError("A branch requires an affected entity")
         mass, unseen = self(before, flags, event)
         weights = mass[torch.arange(batch, device=parents.device), item]
+        if pickup_rate is not None:
+            if not 0 <= pickup_rate <= 1 or (event[:, 0] != OPS.index("pick")).any():
+                raise ValueError("Expected a pickup branch and probability in [0,1]")
+            # The calibrated version assumes exactly two outcomes, grip or stay.
+            rate = torch.where(event[:, 4].bool(), pickup_rate, 1.).to(weights.dtype)
+            weights = torch.zeros_like(weights)
+            weights.scatter_add_(1, event[:, 1:2], rate[:, None])
+            weights.scatter_add_(1, before.gather(1, item[:, None]), (1-rate)[:, None])
         rows, dest = weights.nonzero(as_tuple=True)
         after = mass.argmax(-1)[rows]
         after.scatter_(1, item[rows, None], dest[:, None])
