@@ -48,8 +48,8 @@ def describe(task, result):
                           predicted_success=step["estimated_success"], worked=step["worked"]))
     final = result["final"]
     done = satisfied(task, final)
-    return dict(complete=result["success"], steps=result["steps"], repairs=result["repairs"],
-                switches=result["switched"], recognized_options=result["recalled"],
+    return dict(complete=result["success"], reason=result["reason"], steps=result["steps"], repairs=result["repairs"],
+                switches=result["switched"], reused=result["reused"], recognized_options=result["recalled"],
                 goals={task.names[i]: dict(target=ROOMS[dest], achieved=i in done,
                                             location=(*ROOMS, "unknown")[location(final, i)])
                        for i, dest in task.goals}, trace=trace)
@@ -66,6 +66,7 @@ def main():
     parser.add_argument("--seed", type=int, default=42, choices=(42, 43, 44))
     parser.add_argument("--draw", type=int, default=7)
     parser.add_argument("--memory", type=Path)
+    parser.add_argument("--reuse", action="store_true", help="Try verified successful subplans before searching")
     parser.add_argument("--regime", choices=("normal", "reversed", "certain"), default="normal")
     parser.add_argument("--jam", help="Always fail one context, e.g. door/0-1/loaded")
     args = parser.parse_args()
@@ -78,13 +79,18 @@ def main():
         args.grips = {"pouch": "cloth", "case": "metal", "crate": "metal"} if args.story == STORY else {}
     if not all(isinstance(d, dict) for d in (args.grips, args.goals)):
         parser.error("Use JSON objects for goals and grips")
+    if args.jam:
+        valid = {f"door/{min(a,b)}-{max(a,b)}/{load}" for a,b in DOORS for load in ("loaded", "empty")}
+        valid.update({"grip/plain", "grip/metal", "grip/cloth"})
+        if args.jam not in valid:
+            parser.error("Unknown jam context")
     model = load_dynamics(args.root/"averaged"/f"model.{args.seed}.pt")
     reader = load_reader(args.root/"dynamic"/f"event.{args.seed}.pt")
     try:
         task = parse_task(reader, model, args.story, args.actor.lower(), args.goals, args.grips, args.budget)
         memory = Experience.load(args.memory) if args.memory and args.memory.exists() else Experience()
         memory.discount(.85)
-        result = execute(Search(task, model, memory), DeliveryWorld(task, args.draw, args.regime, args.jam))
+        result = execute(Search(task, model, memory), DeliveryWorld(task, args.draw, args.regime, args.jam), reuse=args.reuse)
     except ValueError as error:
         parser.error(str(error))
     if args.memory:
