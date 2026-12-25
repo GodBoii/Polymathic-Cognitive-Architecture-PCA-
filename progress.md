@@ -1,4 +1,35 @@
-# Progress Log: Three-Phase PCA Research
+# PCA progress log
+
+## December 24, 2026 · Language interface
+
+**Current milestone** — A user can enter shuffled location facts and a question as short sentences. The model extracts relations, follows them in a frozen workspace and produces a sentence. See the [full protocol](research/language_workspace.md) and [raw language results](research/language_results.jsonl).
+
+| Stage | Implemented and checked |
+|---|---|
+| Reader | Bidirectional GRU identifies child, parent and query names. Binding handles inverted wording such as “Box holds key” and repeated names across sentences. |
+| Memory | Reused the aligned checkpoints trained on depths 1–3. No language-phase updates to these weights. |
+| Renderer | Separate GRU generates a six-symbol response with a copy slot for the question's entity. |
+| Failure analysis | Seed 43 tagged “currently” as a second query name. The raw novel-suite score fell to 82.73% across seeds. Masking grammar words restored 100% on this development set. |
+| Transfer | All seeds got every paired answer right on fresh worlds and six new fact forms with three new question forms. The unmasked model also passed this set. On 20 links a single read scored 24.80%, adaptive reading scored 100%. |
+| Verification | Fifteen regression tests passed. Repeated CPU training reproduced the three reader checkpoints exactly. Manual cases covered changed rooms, interleaved questions, unresolved facts, contradictions and cycles. |
+
+The measured task assumes one outgoing relation per object and four known terminal rooms. The original general text model still has no demonstrated benefit from extra refinement. The next research question is whether the reader can update a location over time, link aliases and decline questions when evidence is insufficient.
+
+## December 24, 2026 · Local revival
+
+[Research report](research/revival.md) · [Raw measurements](research/revival_results.json) · [Revival snapshot](https://github.com/GodBoii/Polymathic-Cognitive-Architecture-PCA-/tree/3d0e633)
+
+1. Recovered historical runs and uncovered tied-weight overconfidence, overlapping evaluation data, costly matrix products and nonselective workspace writes.
+2. Corrected initialization, causal writes, batch normalization boundaries, optimizer routing, chunk scheduling and checkpoint replay. Rebuilt train-only tokenization and document-level splits. The 28.2M-parameter CUDA profile peaked at 477.8 MiB allocated for one update.
+3. Ran clean text controls. Validation losses were 7.24920, 7.25025 and 7.24715 at zero, one and four refinements. The short run did not establish an advantage. The text checkpoint still repeats tokens.
+4. Tested balanced location worlds. The standard PCA scored 25% at every tested depth. A structured addressed model with a self-supervised matching loss solved the paired branching tests up to 20 links. Replay gave no extra gain at ceiling.
+5. Checked image dependence with a synthetic color task and ran all eight existing smoke scripts. Audio and video generation remain unvalidated.
+
+## Historical record · March–May 2026
+
+The material below is retained as originally written. It includes proposals from before the three-phase implementation and obsolete v5 reproduction commands. Use the [current README](README.md) for setup and the December reports for conclusions.
+
+## Earlier three-phase PCA research
 
 ## Goal
 Build and validate a **three-phase language model architecture** that separates:
