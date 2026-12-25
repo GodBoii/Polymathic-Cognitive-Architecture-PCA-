@@ -1,6 +1,22 @@
 # PCA — Polymathic Cognitive Architecture
 
-## Ask a question about a short story
+## Track a changing world
+
+PCA can now keep a timeline of moves, handoffs and hidden objects. Ask about an earlier event or the current room. The learned event reader and addressed memory work with explicit state transitions. A missing location can produce an unknown answer.
+
+[Demo, setup, supported grammar and evidence](research/dynamic_world.md) · [Generated benchmark](research/dynamic_results.jsonl) · [Hand-written stories](research/dynamic_holdout.jsonl) · [Progress](progress.md)
+
+On the original machine, run the demo directly. On a fresh clone, [train the local checkpoints first](research/dynamic_world.md#reproduce-the-work).
+
+```powershell
+python scripts/query_dynamic.py --trace
+```
+
+The demo follows a ball removed from a box. The ball ends in the garden, its previous room was the kitchen, and the box ends in the office.
+
+Three model seeds passed all paired generated scenarios. Each seed answered eight of twelve separately written stories and rejected four. These results apply to controlled location statements, with up to 20 entities, four rooms and 100 events. The event rules, aliases, pronoun resolution and snapshot selection are implemented explicitly.
+
+## Earlier static language interface
 
 A supervised reader now converts controlled English location statements into memory entries. The trained workspace follows references and a small decoder writes a sentence. The demo accepts up to 20 objects and four rooms. It has been evaluated on synthetic grammar, with single-word names and one location per object.
 
