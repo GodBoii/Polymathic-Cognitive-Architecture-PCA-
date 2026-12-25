@@ -35,7 +35,7 @@ def bind(events):
 
 
 @torch.no_grad()
-def plan(model, reader, story, actor, query, goal, options, missed):
+def plan(model, reader, story, actor, query, goal, options, missed, pickup_rate=None):
     events = reader.read(story)
     index, actions = bind(events)
     size = len(index)-5
@@ -54,7 +54,7 @@ def plan(model, reader, story, actor, query, goal, options, missed):
     state, hidden = model.rollout(initial, torch.zeros_like(initial).bool(), views)
     rooms = resolve_rooms(state)
     names = (*ROOMS, "unknown")
-    report = dict(query=query, goal=goal, missed=sorted(missed),
+    report = dict(query=query, goal=goal, missed=sorted(missed), pickup_rate=pickup_rate,
                   current=names[int(rooms[0, index[query]])-size],
                   observer=names[int(rooms[1, index[query]])-size], plans=[])
     if rooms[0, index[query]] == unknown:
@@ -69,7 +69,7 @@ def plan(model, reader, story, actor, query, goal, options, missed):
             continue
         sequence = torch.tensor([[event_tensor("pick", index[actor], index[name], unknown, risky),
                                   event_tensor("walk", index[actor], unknown, index[goal])]])
-        mass = model.forecast(state[:1], hidden[:1], sequence, torch.tensor([index[query]]), 0)[0]
+        mass = model.forecast(state[:1], hidden[:1], sequence, torch.tensor([index[query]]), 0, pickup_rate=pickup_rate)[0]
         score = float(mass[ROOMS.index(goal)])
         report["plans"].append(dict(item=name, available=True, risky=risky, cost=price,
                                     success=round(score, 6), utility=round(score-price, 6),
@@ -101,15 +101,22 @@ def main():
     parser.add_argument("--goal", default="garden")
     parser.add_argument("--option", action="append", type=option)
     parser.add_argument("--miss", type=int, action="append", help="Event missed by a second observer")
+    parser.add_argument("--counted", action="store_true", help="Use the calibration audit pickup rate")
     args = parser.parse_args()
     torch.set_num_threads(3)
     model = load_dynamics(args.root/"averaged"/f"model.{args.seed}.pt")
     reader = load_reader(args.root/"dynamic"/f"event.{args.seed}.pt")
     options = args.option or [("case", False, .15), ("pouch", True, 0.), ("bag", False, 0.)]
     missed = args.miss or ([6] if args.story == STORY else [])
+    rate = None
+    if args.counted:
+        path = args.root/"averaged"/f"pickup.{args.seed}.json"
+        if not path.exists():
+            parser.error("Run calibration_audit.py with an output in the averaged directory first")
+        rate = json.loads(path.read_text(encoding="utf8"))["rate"]
     try:
         result = plan(model, reader, args.story, args.actor.lower(), args.query.lower(),
-                      args.goal.lower(), options, missed)
+                      args.goal.lower(), options, missed, rate)
     except ValueError as exc:
         parser.error(str(exc))
     print(json.dumps(result, indent=2))
