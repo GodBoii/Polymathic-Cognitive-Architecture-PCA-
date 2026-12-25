@@ -1,8 +1,26 @@
 # PCA progress log
 
+## December 25, 2026 · Learned transitions and planning
+
+**Current milestone** — Run `python scripts/plan_world.py` on the original machine to compare possible deliveries. The [full report](research/learned_dynamics.md) explains the assumptions, results and reproduction steps.
+
+| Experiment | Outcome |
+|---|---|
+| Transition learning | Three CPU seeds each trained on 16,384 observed transitions in six-entity worlds. The 4,502-parameter network learns parent choice and hidden status using supplied graph features. |
+| Rollout | All 256 shared test histories per seed remained exact through 64 events in worlds of 20 entities. Tests exclude stochastic failures here. |
+| Viewpoints | Four different observation histories per world reproduced the last observed room. Visibility masks were provided. |
+| Pilot | The final training update underestimated 70% pickup success at 54–62%. Averaging later weights raised the range to 70–78%. |
+| Planning | On four price levels, branching improved from 66.67% to 91.67% optimal decisions after averaging. The most likely trajectory scored 50%. |
+| Calibration | With new continuous prices, the learned estimate achieved 90.07%. Counting observable training successes and retaining the learned planner reached 98.31%. |
+| Integration | All 128 paired English stories per seed passed the price-switch, missed-event and availability checks. The repository suite passed 29 tests. |
+
+[Initial pilot](research/dynamics_pilot.jsonl) · [Averaged runs](research/dynamics_averaged.jsonl) · [Cost comparison](research/planning_tradeoffs.jsonl) · [Calibration](research/calibration_audit.jsonl) · [English checks](research/planning_stories.jsonl)
+
+The new path predicts changes without calling the training simulator at inference. Graph representation, address candidates, terminal lookup and proposed plans are still supplied. The next research question is how to handle multiple interacting risks when outcomes depend on context.
+
 ## December 24, 2026 · Dynamic world understanding
 
-**Current milestone** — [Run the temporal demo](research/dynamic_world.md). The example now separates the ball from its old container and answers questions about both its previous and current rooms. Use `python scripts/query_dynamic.py --trace` on the original machine.
+**Earlier milestone** — [Run the temporal demo](research/dynamic_world.md). The example now separates the ball from its old container and answers questions about both its previous and current rooms. Use `python scripts/query_dynamic.py --trace` on the original machine.
 
 | Stage | Result |
 |---|---|
