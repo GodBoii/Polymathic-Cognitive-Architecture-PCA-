@@ -1,5 +1,20 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Predict and compare possible actions
+
+PCA now has a separate learned transition model. It predicts changes to a structured location graph and compares candidate deliveries before acting. The local demo follows a key inside two containers. One observer misses a move. Changing the price of the safe pickup changes which plan the model recommends.
+
+[Experiment, setup and limitations](research/learned_dynamics.md) · [Decision measurements](research/planning_tradeoffs.jsonl) · [Risk calibration](research/calibration_audit.jsonl)
+
+On the original machine, try both prices. For a fresh clone, follow the [training instructions](research/learned_dynamics.md#reproduction) first.
+
+```powershell
+python scripts/plan_world.py
+python scripts/plan_world.py --option case,safe,0.45 --option pouch,risky,0
+```
+
+On a continuous-price test the learned forecasts selected the best option 90.07% of the time. A hybrid using observed pickup frequencies reached 98.31%. These are simulated two-outcome decisions with explicitly supplied candidates and a fixed risk distribution.
+
 ## Track a changing world
 
 PCA can now keep a timeline of moves, handoffs and hidden objects. Ask about an earlier event or the current room. The learned event reader and addressed memory work with explicit state transitions. A missing location can produce an unknown answer.
