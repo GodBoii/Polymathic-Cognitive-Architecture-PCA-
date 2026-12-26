@@ -10,6 +10,10 @@ from data_pipeline.evidence import lookup, normalize
 from data_pipeline.spatial import voxels
 from data_pipeline.unified_pairs import tokens
 from model_core.reader import batch, features, words
+from model_core.order import compare
+from model_core.reference import Reference
+from model_core.joint import JointPCA
+from model_core.grounded_media import MediaMatch, LABELS, observe, queries
 from model_core.reasoning import Verdict, chain, conflict, supports_relation
 from model_core.workspace import IntegratedPCA, decision
 from scripts.semantic_memory import rank, terms, vector
@@ -19,10 +23,15 @@ from train.landing import transition, verify
 class Session:
     def __init__(self,path=Path("train/runs/integrated/pca.pt"),device="cpu",strict=False,adaptive=False):
         state = torch.load(path,map_location="cpu",weights_only=True)
-        if state["version"]!=1 or hashlib.sha256(state["database"]).hexdigest()!=state["evidence"]:
+        if state["version"] not in (1,2) or hashlib.sha256(state["database"]).hexdigest()!=state["evidence"]:
             raise ValueError("Wrong bundle version or corrupted evidence")
-        self.model = IntegratedPCA(**state["config"])
+        joint = state["version"]==2
+        self.model = (JointPCA if joint else IntegratedPCA)(**state["config"])
         self.model.load_state_dict(state["model"])
+        self.reference = Reference(state["reference"]) if joint else None
+        if joint:
+            self.model.matcher = MediaMatch(state["config"]["width"])
+            self.model.matcher.load_state_dict(state["matcher"])
         if strict:
             self.model.threshold.fill_(state["strict_threshold"])
         self.model.to(device).eval()
@@ -62,6 +71,10 @@ class Session:
         if context:
             source = "user"
         else:
+            if self.reference and not language:
+                fact = self.reference.plan(question)
+                if fact:
+                    return fact
             record = lookup(self.db,question,language)
             if not record or (language and "answer" not in record):
                 return Verdict("retrieval","index","",None,1,"insufficient evidence")
@@ -77,7 +90,7 @@ class Session:
             context = record["context"]
         if not context.strip():
             raise ValueError("Empty passage")
-        symbolic = chain(question,context,source)
+        symbolic = chain(question,context,source) or compare(question,context,source)
         if symbolic:
             return symbolic
         if conflict(question,context):
@@ -149,6 +162,21 @@ class Session:
             common = sorted(set(labels[0]).intersection(labels[1])-{0})
             return dict(answer=[NAMES[i-1] for i in common] or None,views=2)
         return dict(answer=names[int(votes[0])] if votes[0]==votes[1] else None,views=2)
+
+    @torch.inference_mode()
+    def ground(self,kind,media):
+        """Report a label only when the recognizer and the learned text match agree."""
+        if not hasattr(self.model,"matcher"):
+            raise ValueError("Media matching requires a joint checkpoint")
+        if kind not in LABELS:
+            raise ValueError(kind)
+        original = self.recognize(kind,media)["answer"]
+        states,_ = observe(self.model.core,kind,media.to(self.device).float()[None])
+        bank = queries(self.model,self.sp,kind)
+        scores = self.model.matcher(kind,states,bank)[0]
+        label = LABELS[kind][int(scores.argmax())]
+        agreed = label in original if isinstance(original,list) else label==original
+        return dict(answer=label if agreed else None,recognition=original,match=label,agreement=agreed)
 
     @torch.inference_mode()
     def render_media(self,text):
