@@ -130,7 +130,7 @@ def inspection_target(doors, here, possible):
     return solve(here, tuple(sorted(possible)))[1]
 
 
-def inspect_source(task, environment, possible, evidence, mode="belief"):
+def inspect_source(task, environment, possible, evidence, mode="belief", memory=None):
     """Start from the observed graph with one container location masked.
 
     The oracle exposes just a yes/no observation upon entering a room. The
@@ -147,7 +147,7 @@ def inspect_source(task, environment, possible, evidence, mode="belief"):
     if any(not 0 < p <= 1 for p in remaining.values()):
         raise ValueError("Invalid probability")
     left = task.budget
-    memory = Experience()
+    memory = Experience() if memory is None else memory
     while remaining:
         here = location(state, task.actor)
         if here in remaining:
