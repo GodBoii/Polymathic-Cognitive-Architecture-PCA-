@@ -9,10 +9,10 @@ from pathlib import Path
 import torch
 from PIL import Image
 
-from data_pipeline.unified_pairs import decode, manifest, read_media, tokens
+from data_pipeline.unified_pairs import decode, describe_fields, field_views, manifest, read_media, tokens
 from model_core.unified import Geometry, UnifiedPCA
-from scripts.unified_generate import export
-from train.unified import config, train
+from scripts.unified_generate import export, load
+from train.unified import config, fields, train
 
 
 class UnifiedTests(unittest.TestCase):
@@ -68,6 +68,14 @@ class UnifiedTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.model({"text": self.text}, {})
 
+    def test_field_invariance(self):
+        x = self.media["image"]
+        color, shape = field_views(x)
+        torch.testing.assert_close(color, field_views(x.roll(1, -1))[0])
+        torch.testing.assert_close(shape, field_views(x.roll(1, 1))[1])
+        with self.assertRaises(ValueError):
+            fields(self.text)
+
     def test_file_roundtrip(self):
         self.assertEqual(decode(tokens("नमस्ते PCA")), "नमस्ते PCA")
         with tempfile.TemporaryDirectory() as tmp:
@@ -105,6 +113,19 @@ class UnifiedTests(unittest.TestCase):
                 torch.testing.assert_close(a[key], b[key], rtol=0, atol=0)
             args.batch = 2
             with self.assertRaisesRegex(ValueError, "batch"):
+                train(args)
+            args.run = root / "views"
+            args.resume = False
+            args.color_shape = True
+            rows[0]["text"] = "red zero"
+            path.write_text("\n".join(map(json.dumps, rows)))
+            train(args)
+            model, _ = load(args.run / "latest.pt")
+            self.assertTrue(model.caption_fields and model.color_shape)
+            self.assertEqual(len(describe_fields(model, {"image": self.media["image"]}, 4)), 2)
+            args.resume = True
+            args.color_shape = False
+            with self.assertRaisesRegex(ValueError, "Incompatible"):
                 train(args)
             rows[-1]["image"] = "0.png"
             path.write_text("\n".join(map(json.dumps, rows)))
