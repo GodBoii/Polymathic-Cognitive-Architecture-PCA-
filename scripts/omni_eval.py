@@ -17,7 +17,10 @@ from scripts.grounding_audit import costs, domain_score
 def load(path, device="cpu"):
     state = torch.load(path, weights_only=True, map_location="cpu")
     meta = state["meta"]
-    if meta.get("adaptive"):
+    if meta.get("continual"):
+        from model_core.continual import Continual
+        model = Continual(meta["width"], meta["layers"])
+    elif meta.get("adaptive"):
         from model_core.adaptive import AdaptiveOmni
         model = AdaptiveOmni(meta["width"], meta["layers"])
     else:
