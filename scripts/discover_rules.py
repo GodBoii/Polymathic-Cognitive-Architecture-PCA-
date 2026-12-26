@@ -1,5 +1,6 @@
 """Run intervention, context reuse and causal effect controls with shared random draws."""
 import argparse
+from copy import deepcopy
 import json
 from pathlib import Path
 import sys
@@ -7,7 +8,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from model_core.causal_discovery import Designs, Discovery
+from model_core.causal_discovery import Designs, Discovery, review_switch
 from model_core.consequences import Consequences
 from scripts.intervention_world import (HELD, INPUTS, OUTPUTS, PASSIVE, SETTINGS, TRAIN,
                                         completion, deliver, transitions, truth)
@@ -17,8 +18,11 @@ SCHEDULES = {
     "joint": ("000", "000", "111", "111", "222", "222", "000", "000", "111", "111"),
     "partial": ("111", "111", "211", "201", "202", "102", "112", "111", "000", "111"),
     "offset": ("000", "111", "111", "222", "222", "000", "000", "111", "111", "222"),
+    "irregular": ("222", "222", "000", "111", "111", "000", "222", "222", "111", "000"),
 }
-MODES = ("active", "random", "passive", "pool", "replace")
+SWITCHES = {"offset": (0, 13, 0, 21, 0, 8, 0, 17, 0, 24),
+            "irregular": (0, 0, 19, 6, 0, 26, 11, 0, 15, 22)}
+MODES = ("active", "random", "passive", "pool", "replace", "split")
 TEST = np.array([4*h+k for h in HELD for k in range(4)])
 DESIGN = Designs(INPUTS, SETTINGS)
 BATCH = 32
@@ -65,7 +69,9 @@ def stream(seed, schedule, mode):
     dynamics = Consequences(len(OUTPUTS), 4)
     for block, code in enumerate(SCHEDULES[schedule]):
         env = tuple(map(int, code))
-        switch = (0, 13, 0, 21, 0, 8, 0, 17, 0, 24)[block] if schedule == "offset" else 0
+        switch = SWITCHES[schedule][block] if schedule in SWITCHES else 0
+        if mode == "split":
+            start = deepcopy(agent)
         trials = []
         for step, uniforms in enumerate(noise.random((BATCH, 3))):
             previous = SCHEDULES[schedule][block-1]
@@ -78,11 +84,14 @@ def stream(seed, schedule, mode):
             agent.observe(index, bits)
             dynamics.observe(bits, transitions(tuple(bits)))
             trials.append([index, *bits])
+        boundary = None
+        if mode == "split":
+            agent, boundary = review_switch(start, agent, [(i, bits) for i, *bits in trials])
         report = agent.consolidate()
         draws = noise.random((len(HELD), 4, 5, 3))
         metrics = assess(agent.predict_current(), env, draws, dynamics)
         yield dict(seed=seed, schedule=schedule, mode=mode, block=block, report=report,
-                   trials=trials, patterns=int(dynamics.seen[:, 0].sum()), **metrics)
+                   trials=trials, boundary=boundary, patterns=int(dynamics.seen[:, 0].sum()), **metrics)
 
 
 def main():
