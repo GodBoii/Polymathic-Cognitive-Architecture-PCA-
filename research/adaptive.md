@@ -65,3 +65,86 @@ The prior run and its one-hour and two-hour snapshots remain separate.
    token cost, audiovisual classification loss and detection loss, each
    relative to its own starting value. This score does not optimize subjective
    generation quality. Final test examples never drive this choice.
+
+## Actual run and reproducible commands
+
+The previous continuous trainer stopped cleanly at Omni step 68,543.
+A copy of its learned parameters is present in adaptive/initial.pt, which
+also has the new modules before training. The region residual is initially
+zero. The new word and sync heads and the new flow architecture begin
+untrained. Compare direct decoders and inherited recognition metrics with
+the previous checkpoint. The new heads measure learning since migration.
+A single trajectory cannot isolate which training change caused a gain.
+
+All three GRID archives passed published size and MD5 checks. The importer
+skipped unreadable clips and continued until 32 usable utterances per speaker
+were selected. There are 3,456 word pairs, with 2,816 for training, 320 for
+development and 320 held out. Images total 27,834 training scenes, 155 new
+development scenes, 154 new test scenes and the unchanged original 1,177.
+The earlier corpus, tokenizer, spoken digits, action videos and file-backed
+COCO scenes are required. See [Omni setup](omni.md). Use the same matching
+CUDA PyTorch/Torchvision environment and install scipy for waveform resampling.
+The imported media and model checkpoints remain local. There is no automatic
+download loop during optimization.
+
+```powershell
+$py = ".\lrm-matrix\Scripts\python.exe"
+$run = "train/runs/adaptive"
+$data = "train/runs/next-data"
+& $py -m data_pipeline.next_fetch $data
+& $py -m data_pipeline.objects train/runs/omni-data --count 10
+& $py -m data_pipeline.grid_words $data
+& $py -m data_pipeline.instruction_pairs $data
+# Fresh run only, requires a separate unused run folder
+& $py -m train.adaptive --init train/runs/omni/latest.pt --run train/runs/new-adaptive
+```
+
+The live run uses train/runs/adaptive. It writes latest.pt every 250 updates
+and best.pt on a development improvement. The checkpoint includes optimizer,
+sampler, pending task queue, adaptive weights and RNG. A writer lock excludes
+overlapping training processes. Do not start another writer in this folder.
+The prior train/runs/omni/STOP remains in place to keep that run quiescent.
+The live process does not restart after reboot. It runs until stopped, even
+on battery. Use a positive --pause on resume to reduce sustained load.
+
+```powershell
+Get-Content train/runs/adaptive/progress.jsonl -Tail 3
+Get-Content train/runs/adaptive.err -Tail 5
+# Request a clean stop, then wait for the stopped event and exit
+New-Item -ItemType File -Path train/runs/adaptive/STOP
+# To resume later
+Remove-Item -LiteralPath train/runs/adaptive/STOP
+& $py -m train.adaptive --resume
+```
+
+For an individual prompt, run on CPU while training continues. Output files
+include a prompt continuation, an instruction answer, a generated image,
+a four-frame GIF and a synthesized waveform. Speech supervision covers
+digits and eight words only. Longer prompts do not establish open-vocabulary
+speech synthesis. Use a new output folder for every sample you wish to keep.
+
+```powershell
+& $py -m scripts.adaptive_predict "Where is the ball?" --context "The ball is in a blue box." --out train/runs/answer
+& $py -m scripts.adaptive_predict "red" --out train/runs/red
+& $py -m scripts.adaptive_eval "$run/initial.pt"
+& $py -m scripts.adaptive_samples "$run/initial.pt"
+& $py -m unittest discover -s tests
+```
+
+## Evaluation boundaries
+
+The held-out audiovisual examples are grouped by speaker. For an ablation,
+the same classifier receives just sound, just visual states, all three streams,
+or sound with the other word's frames from the same recording. Missing-stream
+accuracy is descriptive because not all subsets are trained separately.
+Each pair contains one command and one color, so a model can detect mismatch
+using word class or duration rather than lip dynamics. The sync discriminator
+has a separate binary score and paired preference score. Never interpret
+them as evidence of arbitrary video understanding.
+
+The new instruction score is teacher-forced cross entropy on 34,648 answer
+and end tokens across 490 examples. It is not instruction accuracy. The
+earlier corpus uses the same 45,696 held-out pieces as before. The scene
+test retains the earlier four-box cap and IoU 0.50 definition. A lower
+pixel error can reward bland outputs. For visual inspection, compare the
+same four scenes, three actions and random seed 42 across checkpoints.
