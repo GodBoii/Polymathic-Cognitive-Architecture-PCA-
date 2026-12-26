@@ -1,5 +1,16 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Object, language, speech and video training
+
+[Timed experiment and runbook](research/omni.md) · [Results and samples](research/omni_results.jsonl) · [Model](model_core/omni.py) · [Trainer](train/omni.py)
+
+Omni warm-starts from Studio update 4,418. It uses 128-pixel scenes,
+four object queries, a frozen MobileNetV3 visual backbone, subword language
+training, spoken digits and four-frame action clips. At one hour it identified
+442 of 500 held-out recordings and localized 341 of 3,709 annotated objects.
+Generated images remain blurry and the predicted clips have little motion.
+The current run writes to `train/runs/omni`. The Studio run below is paused.
+
 ## Visual grounding experiment
 
 [Paired comparison and runbook](research/grounding.md) · [Per-domain measurements and raw text](research/grounding_results.jsonl)
