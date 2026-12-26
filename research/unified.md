@@ -154,3 +154,36 @@ from any single frame. Temporal reasoning is untested.
 Each independently reloaded output file for 7 decoded to 7. Image recognition
 fell 3.89 points during this second stage. The experiment changes both data
 and update count, so the source of this regression remains unresolved.
+
+### Multiword caption transfer
+
+[Recorded curves and controls](unified_results.jsonl) · [System audit](unified_audit.md)
+
+```powershell
+python -m scripts.unified_pairs train/runs/colors
+python -m train.unified --manifest train/runs/colors/pairs.jsonl --run train/runs/composition --steps 1200 --every 300
+python -m train.unified --manifest train/runs/colors/pairs.jsonl --run train/runs/fields --fields --steps 1200 --every 300
+python -m train.unified --manifest train/runs/colors/pairs.jsonl --run train/runs/views --color-shape --steps 1200 --every 300
+python -m scripts.audit_composition train/runs/colors/pairs.jsonl train/runs/composition/latest.pt train/runs/fields/latest.pt train/runs/views/latest.pt
+```
+
+Each digit appeared in two of three colors in training and its remaining color
+in validation. No complete caption crossed splits. Each row below uses the same
+360 validation images. All methods recognized every color.
+
+| Method | Exact captions | Digit words correct | Text to image MSE |
+|---|---:|---:|---:|
+| Whole caption | 0 | 0 | .10844 |
+| Two prompts, same image | 0 | 0 | .13284 |
+| Two prompts, distinct visual inputs | 323 | 323 | .11215 |
+| Strongest channel and logistic regression on grayscale | 328 | 328 | unavailable |
+
+The first model returned blue six for blue two. The second returned blue three.
+The third returned blue two. Two prompts explicitly specify field position,
+doubling caption examples per step. The third also replaces the color input
+with each channel's spatial maximum and the shape input with the per-pixel
+maximum across channels. The model still has to learn the words. This prior
+fits a single colored digit on black and need not transfer to real images.
+It repaired captioning but did not improve generation MSE. The two follow-ups
+were designed after seeing the same validation failures. An untouched test set
+and additional seeds are needed before drawing a broader conclusion.
