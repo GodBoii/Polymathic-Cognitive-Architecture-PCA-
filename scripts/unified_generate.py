@@ -17,6 +17,7 @@ def load(path):
     model = UnifiedPCA(ModelConfig(**settings["config"]), Geometry(**settings["geometry"]))
     model.load_state_dict(state["model"])
     model.caption_fields = settings.get("fields", False)
+    model.color_shape = settings.get("color_shape", False)
     return model.eval(), settings["modalities"]
 
 
