@@ -17,7 +17,11 @@ from scripts.grounding_audit import costs, domain_score
 def load(path, device="cpu"):
     state = torch.load(path, weights_only=True, map_location="cpu")
     meta = state["meta"]
-    model = Omni(meta["width"], meta["layers"])
+    if meta.get("adaptive"):
+        from model_core.adaptive import AdaptiveOmni
+        model = AdaptiveOmni(meta["width"], meta["layers"])
+    else:
+        model = Omni(meta["width"], meta["layers"])
     model.load_state_dict(state["model"])
     return model.to(device).eval(), meta, state["step"], state["seconds"]
 
