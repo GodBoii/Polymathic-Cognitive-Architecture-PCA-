@@ -10,7 +10,7 @@ from train.landing import Pilot
 from train.media_residual import Correction
 
 
-def proposals(history, x, q, values, count=8):
+def proposals(history, x, q, values, count=8, adjustment=None):
     """Form bounded span candidates without converting any of them into text."""
     b,n = x.shape[:2]
     device = x.device
@@ -18,6 +18,8 @@ def proposals(history, x, q, values, count=8):
     start = torch.arange(n,device=device)[:,None]
     end = start + torch.arange(32,device=device)
     joint = scores[:,-1,0,:,None] + scores[:,-1,1,end.clamp_max(n-1)]
+    if adjustment is not None:
+        joint = joint + adjustment
     joint = joint.masked_fill(end>=n,-1e5)
     best,ix = joint.flatten(1).topk(count)
     valid = best > -1e3
@@ -34,7 +36,8 @@ def proposals(history, x, q, values, count=8):
     stats = torch.stack(((z-a)/10, local[row,a], local[row,z], coverage[:,None].expand_as(a),
                          long_matches[:,None].expand_as(a)/4, (best-best[:,:1]).clamp_min(-20)),2)
     features = torch.cat((values[row,a],values[row,z], support.clamp_min(-30),stats),-1)
-    return features,valid,torch.stack((a,z),-1)
+    output = features,valid,torch.stack((a,z),-1)
+    return output if adjustment is None else (*output,joint,best)
 
 
 class Deliberation(nn.Module):
