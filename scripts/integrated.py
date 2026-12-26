@@ -6,7 +6,7 @@ from pathlib import Path
 import torch
 
 from data_pipeline.spatial import caption
-from model_core.inference import Session
+from model_core.inference import Session, preferred_bundle
 from scripts.omni_samples import gif, invert_spectrum, save_pcm
 from scripts.unified_generate import picture
 
@@ -16,11 +16,21 @@ def render(session,text,out):
     out.mkdir(parents=True,exist_ok=True)
     picture(media["image"][0]).save(out/"image.png")
     gif(out/"video.gif",media["video"][0])
-    save_pcm(out/"sound.wav",invert_spectrum(session.model.core,media["spectrum"]))
+    wave = invert_spectrum(session.model.core,media["spectrum"])
+    save_pcm(out/"sound.wav",wave)
     points = media["occupancy"][0].nonzero().tolist()
     (out/"primitive.obj").write_text("".join(f"v {x} {y} {z}\n" for x,y,z in points)+
                                      "".join(f"p {i+1}\n" for i in range(len(points))),encoding="ascii")
-    return dict(prompt=text,primitive=caption(media["scene"][0].tolist()),directory=str(out))
+    result = dict(prompt=text,primitive=caption(media["scene"][0].tolist()),directory=str(out))
+    if hasattr(session.model,"matcher"):
+        from model_core.grounded_media import LABELS
+        checks = {}
+        for kind,x in (("speech",wave),("video",media["video"]),("image",media["image"])):
+            if text.casefold() in LABELS[kind]:
+                verdict = session.ground(kind,x[0])
+                checks[kind] = dict(verdict,matched_prompt=verdict["answer"]==text.casefold())
+        result["label_checks"] = checks
+    return result
 
 
 def run(session,args):
@@ -39,7 +49,7 @@ def run(session,args):
 
 if __name__=="__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--bundle",type=Path,default=Path("train/runs/integrated/pca.pt"))
+    parser.add_argument("--bundle",type=Path,default=preferred_bundle())
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--question")
     mode.add_argument("--landing",type=int,nargs=7)
