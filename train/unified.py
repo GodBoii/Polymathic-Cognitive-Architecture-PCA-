@@ -6,7 +6,7 @@ from pathlib import Path
 
 import torch
 
-from data_pipeline.unified_pairs import decode, describe_fields, digits, fingerprint, manifest, tokens
+from data_pipeline.unified_pairs import decode, describe_fields, digits, field_views, fingerprint, manifest, tokens
 from model_core.config import ModelConfig
 from model_core.unified import Geometry, UnifiedPCA
 
@@ -41,7 +41,8 @@ def objective(model, batch, step, paired=False):
         target = torch.nn.utils.rnn.pad_sequence(
             [row for part in parts for row in part], batch_first=True, padding_value=3)
         prompts = torch.stack([tokens("0"), tokens("1")]).to(text.device)
-        sources = {key: torch.cat([media[key]] * 2),
+        views = field_views(media[key]) if model.color_shape else [media[key]] * 2
+        sources = {key: torch.cat(views),
                    "text": prompts.repeat_interleave(len(text), 0)}
         losses.update(model(sources, {"text": target}))
     else:
@@ -94,7 +95,10 @@ def train(args):
     torch.manual_seed(args.seed)
     g = Geometry(side=args.side)
     splits = manifest(args.manifest, g) if args.manifest else digits(g, args.av)
-    paired = getattr(args, "fields", False)
+    color_shape = getattr(args, "color_shape", False)
+    if color_shape and set(splits[0]) != {"text", "image"}:
+        raise ValueError("Color and shape require only images with two-field captions")
+    paired = getattr(args, "fields", False) or color_shape
     if paired:
         for split in splits:
             fields(split["text"])
@@ -104,8 +108,11 @@ def train(args):
                     threads=args.threads, modalities=list(splits[0]))
     if paired:
         settings["fields"] = True
+    if color_shape:
+        settings["color_shape"] = True
     train_data, val = [{k: v.to(args.device) for k, v in s.items()} for s in splits]
     model = UnifiedPCA(cfg, g).to(args.device)
+    model.color_shape = color_shape
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr)
     run = args.run
     run.mkdir(parents=True, exist_ok=True)
@@ -160,6 +167,7 @@ def main():
     p.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
     p.add_argument("--forever", action="store_true")
     p.add_argument("--fields", action="store_true", help="Predict two space-separated fields independently")
+    p.add_argument("--color-shape", action="store_true", help="Use separate color and shape views for single-ink images")
     p.add_argument("--lr", type=float, default=0.002)
     for name, default in dict(steps=500, every=100, batch=32, threads=2, seed=42,
                               refine=1, side=8, width=64).items():
