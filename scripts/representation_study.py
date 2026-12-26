@@ -16,6 +16,8 @@ SEEDS = range(42, 48)
 N = 192
 SOURCE = ("full", "two_inputs", "lookup", "single_view", "no_probe", "random_probe", "informed")
 TARGET = SOURCE + ("frozen", "refit", "fresh", "shuffled")
+BENCHES = {"source": SOURCE, "target": TARGET, "independent": ("full", "no_probe", "random_probe"),
+           "target24": ("full", "refit", "fresh"), "target48": ("full", "refit", "fresh")}
 
 
 def infer(model, x):
@@ -34,6 +36,10 @@ def planner(outcomes):
     for bits in np.unique(outcomes, axis=0):
         dynamics.observe(bits, transitions(tuple(bits)))
     return dynamics
+
+
+def contrasts(p):
+    return np.stack([p[2:]-p[:2], p[1::2]-p[::2]])
 
 
 def evaluate(seed, target, mode, model, rates, dynamics, cases):
@@ -67,8 +73,7 @@ def evaluate(seed, target, mode, model, rates, dynamics, cases):
             predicted = truth[actual]
         done = execute(truth[actual, choice], draws[i])
         regret = scores[actual].max()-scores[actual, choice]
-        contrast = lambda p: np.stack([p[2:]-p[:2], p[1::2]-p[::2]])
-        effect = np.abs(contrast(predicted)-contrast(truth[actual])).mean()
+        effect = np.abs(contrasts(predicted)-contrasts(truth[actual])).mean()
         gate_mass = belief.p[gate_ids == PAIRS[actual, 1]].sum()
         relation = predicted[2, 1] > predicted[0, 1]
         correct = relation == (truth[actual, 2, 1] > truth[actual, 0, 1])
@@ -84,13 +89,16 @@ def run(seed):
     k = len(model.centers)
     source_ids = infer(model, source[0]).argmax(-1)
     original, concepts, rules = fit_rules(k, source_ids, *source[1:])
-    for target in (False, True):
-        x, actions, y = training(seed, True, 96) if target else source
-        cases = testing(seed, target, N)
+    destination = training(seed, True, 96)
+    for bench, modes in BENCHES.items():
+        target = bench != "source"
+        count = {"target24": 24, "target48": 48}.get(bench, 96)
+        x, actions, y = (tuple(v[:count] for v in destination) if target else source)
+        cases = testing(seed, target, N, independent=bench == "independent")
         ids = infer(model, x).argmax(-1)
         full = fit_rules(k, ids, actions, y, concepts=concepts) if target else (original, concepts, rules)
         dynamics = planner(y)
-        for mode in TARGET if target else SOURCE:
+        for mode in modes:
             encoder = model
             rates, _, explanation = full
             if mode == "two_inputs":
@@ -112,7 +120,7 @@ def run(seed):
             elif mode == "informed":
                 explanation = []
             rows = evaluate(seed, target, mode, encoder, rates, dynamics, cases)
-            yield dict(seed=seed, bench="target" if target else "source", mode=mode,
+            yield dict(seed=seed, bench=bench, mode=mode,
                        categories=len(encoder.centers), rules=explanation, trials=rows)
 
 
