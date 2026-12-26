@@ -55,29 +55,33 @@ def build(root):
 
 
 def retrieve(path, question, language=None):
+    db = sqlite3.connect(path.resolve().as_uri()+"?mode=ro", uri=True)
+    try:
+        return lookup(db, question, language)
+    finally:
+        db.close()
+
+
+def lookup(db, question, language=None):
     key = normalize(question)
     if not key:
         raise ValueError("Empty question")
-    db = sqlite3.connect(path.resolve().as_uri()+"?mode=ro", uri=True)
-    try:
-        rows = db.execute("SELECT answer,lang,origin FROM facts WHERE query=?", (key,)).fetchall()
-        if language and rows:
-            rows = [r for _,_,source in rows for r in db.execute(
-                "SELECT answer,lang,origin FROM facts WHERE origin=? AND lang=?", (source,language))]
-        if rows and len({normalize(r[0]) for r in rows}) == 1:
-            answer, lang, origin = rows[0]
-            return dict(answer=answer, language=lang, source=origin, method="stored fact")
-        stop = set("the what which how where are when why who was and does from with that for".split())
-        terms = list(dict.fromkeys(w for w in re.findall(r"\w+", key) if len(w)>2 and w not in stop))
-        if len(terms) >= 2:
-            query = " AND ".join(f'"{w}"' for w in terms[:12])
-            result = db.execute("SELECT text,origin FROM passages WHERE passages MATCH ? ORDER BY rank LIMIT 1",
-                                (query,)).fetchone()
-            if result:
-                return dict(context=result[0],source=result[1],method="retrieved passage")
-        return None
-    finally:
-        db.close()
+    rows = db.execute("SELECT answer,lang,origin FROM facts WHERE query=?", (key,)).fetchall()
+    if language and rows:
+        rows = [r for _,_,source in rows for r in db.execute(
+            "SELECT answer,lang,origin FROM facts WHERE origin=? AND lang=?", (source,language))]
+    if rows and len({normalize(r[0]) for r in rows}) == 1:
+        answer, lang, origin = rows[0]
+        return dict(answer=answer, language=lang, source=origin, method="stored fact")
+    stop = set("the what which how where are when why who was and does from with that for".split())
+    terms = list(dict.fromkeys(w for w in re.findall(r"\w+", key) if len(w)>2 and w not in stop))
+    if len(terms) >= 2:
+        query = " AND ".join(f'"{w}"' for w in terms[:12])
+        result = db.execute("SELECT text,origin FROM passages WHERE passages MATCH ? ORDER BY rank LIMIT 1",
+                            (query,)).fetchone()
+        if result:
+            return dict(context=result[0],source=result[1],method="retrieved passage")
+    return None
 
 
 if __name__ == "__main__":
