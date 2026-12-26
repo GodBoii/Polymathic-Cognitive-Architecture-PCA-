@@ -25,7 +25,7 @@ def distance(s):
 
 def transition(s, action):
     out = s.clone()
-    xy = (s[..., :2]+MOVES[action]).clamp(0,4)
+    xy = (s[..., :2]+MOVES.to(s.device)[action]).clamp(0,4)
     blocked = (xy==s[..., 5:]).all(-1) & (s[..., 2]<=3)
     out[..., :2] = torch.where(blocked[..., None], s[..., :2], xy)
     goal = distance(out)==0
@@ -53,7 +53,7 @@ class Pilot(nn.Module):
 def verify(model, states):
     """Try every first move and finish each imagined trajectory with the policy."""
     candidates = states[:,None].expand(-1,5,-1)
-    candidates, _, done = transition(candidates, torch.arange(5))
+    candidates, _, done = transition(candidates, torch.arange(5,device=states.device))
     for _ in range(8):
         action = model(candidates)[0].argmax(-1)
         new, _, finished = transition(candidates, action)
