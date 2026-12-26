@@ -46,31 +46,32 @@ def completion(rates, budget=5):
     return empty
 
 
-def deliver(setting, environment, draws):
-    """Physical check of the probability calculation using legal PCA actions."""
+@lru_cache(None)
+def transitions(bits):
+    """Run one instrumented turn from each possible starting state."""
+    pickup, cross, spill = bits
     task = Task(("sam", "parcel"), 0, (2, 2), ((1, 1),), DOORS,
-                ("plain", "metal" if setting[0] else "cloth"), len(draws))
+                ("plain", "plain"), 5)
     world = DeliveryWorld(task, 0, "certain")
-    state = task.initial
-    pickup, cross, spill = chances(setting, environment)
+    states = (task.initial, (2, 0), (3, 0), (3, 3))
+    actions = (Action("pick", 1) if pickup else None,
+               Action("drop", 1) if spill else Action("walk", 1) if cross else None,
+               Action("drop", 1), None)
+    return tuple(states.index(world(s, a)[0]) if a else i
+                 for i, (s, a) in enumerate(zip(states, actions)))
+
+
+def deliver(setting, environment, draws):
+    """Simulate a previously unseen delivery using legal PCA actions."""
+    state = 0
+    rates = chances(setting, environment)
     trace = []
-    for grip_draw, door_draw, spill_draw in draws:
-        if state[0] == 3:
-            state, _ = world(state, Action("drop", 1))
-            trace.append("release")
-            return state[1] == 3, trace
-        if state[1] != 0:
-            if grip_draw < pickup:
-                state, _ = world(state, Action("pick", 1))
-                trace.append("pickup")
-            else:
-                trace.append("miss")
-        elif spill_draw < spill:
-            state, _ = world(state, Action("drop", 1))
-            trace.append("spill")
-        elif door_draw < cross:
-            state, _ = world(state, Action("walk", 1))
-            trace.append("cross")
-        else:
-            trace.append("blocked")
+    labels = (("miss", "pickup"), ("spill", "blocked", "cross"), (None, None, None, "release"))
+    for draw in draws:
+        bits = tuple(int(u < p) for u, p in zip(draw, rates))
+        after = transitions(bits)[state]
+        trace.append(labels[state][after])
+        state = after
+        if state == 3:
+            return True, trace
     return False, trace
