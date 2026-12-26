@@ -9,6 +9,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from model_core.abstractions import Belief, Categories, fit_rules, pair_probabilities, partitions
 from model_core.consequences import Consequences
+from model_core.concept_memory import ConceptMemory
 from scripts.intervention_world import completion, transitions
 from scripts.latent_world import PAIRS, execute, laws, signatures, testing, training
 
@@ -96,10 +97,9 @@ def random_concepts(k, concepts, seed):
 
 def run(seed, benches=BENCHES):
     source = training(seed, False, 768)
-    model = Categories.fit(source[0][:160].reshape(-1, 4, 16), seed)
+    memory, original, rules = ConceptMemory.learn(*source, seed)
+    model, concepts = memory.encoder, memory.groups
     k = len(model.centers)
-    source_ids = infer(model, source[0]).argmax(-1)
-    original, concepts, rules = fit_rules(k, source_ids, *source[1:])
     destination = training(seed, True, 96)
     for bench, modes in benches.items():
         target = bench != "source"
@@ -107,7 +107,7 @@ def run(seed, benches=BENCHES):
         x, actions, y = (tuple(v[:count] for v in destination) if target else source)
         cases = testing(seed, target, N, independent=bench == "independent")
         ids = infer(model, x).argmax(-1)
-        full = fit_rules(k, ids, actions, y, concepts=concepts) if target else (original, concepts, rules)
+        full = memory.adapt(x, actions, y) if target else (original, concepts, rules)
         dynamics = planner(y)
         for mode in modes:
             encoder = model
