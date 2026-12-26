@@ -1,5 +1,11 @@
 # PCA progress log
 
+## December 26, 2026 · Autonomous rule discovery
+
+[Experiment and limitations](research/discovery.md) · [2,100 review records](research/discovery.jsonl) · [Live demo](scripts/discovery_demo.py)
+
+Added experimental design, input-set inference, an archive of recurring mechanisms, learned sensor consequences and five-turn delivery planning. The first pilot supplied the state transitions. The final benchmark learned them from instrumented trials. The offset pilot exposed errors when a batch contained two different rules. Comparing an intact batch with seven candidate switch points improved delivery outcomes on offset and irregular schedules from 1,205 to 1,300 of 1,920. A matched random control reached 1,273. The active split method found 55 of 66 internal switches and raised three false alarms. Exact input recovery fell from 353 of 360 on between-batch changes to 250 of 360 on mixed batches. The next challenge is learning under incomplete sensor observations and mechanisms outside the supplied two-input model family.
+
 ## December 26, 2026 · Continual learning under changing rules
 
 [Design and reproduction](research/changing_rules.md) · [10,800 mission executions](research/changing_rules.jsonl) · [Summary](scripts/rule_summary.py)
