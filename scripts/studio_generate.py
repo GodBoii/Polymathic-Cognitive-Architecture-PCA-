@@ -26,7 +26,9 @@ def load(path):
 
 
 @torch.no_grad()
-def generate(model, source, directory, seed=42):
+def generate(model, source, directory, seed=42, describe=False):
+    if describe and "image" not in source:
+        raise ValueError("Detailed description requires an image")
     torch.manual_seed(seed)
     directory.mkdir(parents=True, exist_ok=True)
     z = model.encode(**source)
@@ -38,14 +40,14 @@ def generate(model, source, directory, seed=42):
     else:
         picture(model.media(z, "image")[0]).save(directory / "direct.png")
         picture(model.flow.sample(z)[0]).save(directory / "flow.png")
-    ids = torch.tensor([[1]])
-    for _ in range(95):
+    ids = torch.tensor([[1, 4 + ord("#")]] if describe else [[1]])
+    for _ in range(225 if describe else 95):
         token = model._decode_text(ids, z, None)[:, -1].argmax(-1, keepdim=True)
         ids = torch.cat((ids, token), 1)
         if token.item() == 2:
             break
-    result = decode(ids[0])
-    (directory / "output.txt").write_text(result, encoding="utf-8")
+    result = decode(ids[0, 2:] if describe else ids[0])
+    (directory / ("details.txt" if describe else "output.txt")).write_text(result, encoding="utf-8")
     return result
 
 
@@ -54,6 +56,7 @@ if __name__ == "__main__":
     p.add_argument("checkpoint", type=Path)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--describe", action="store_true", help="Request detailed image description")
     group = p.add_mutually_exclusive_group(required=True)
     group.add_argument("--text")
     group.add_argument("--image", type=Path)
@@ -62,4 +65,4 @@ if __name__ == "__main__":
     model, step = load(args.checkpoint)
     source = ({"image": image_source(args.image)} if args.image
               else {"text": tokens(args.text, limit=96)[None]})
-    print(step, repr(generate(model, source, args.out, args.seed)))
+    print(step, repr(generate(model, source, args.out, args.seed, args.describe)))
