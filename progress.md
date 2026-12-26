@@ -1,5 +1,11 @@
 # PCA progress log
 
+## December 26, 2026 · Continual learning under changing rules
+
+[Design and reproduction](research/changing_rules.md) · [10,800 mission executions](research/changing_rules.jsonl) · [Summary](scripts/rule_summary.py)
+
+Added independent switches for grip and loaded-door reliability, learned recurring contexts, optional neural updates and persistent English demo memory. Across regular changes, contexts completed 700 of 1,080 missions versus 690 for discounted counts. Neural updates tied at 700. Contexts were worse on the first mission after switches but reduced mean squared error on changed keys from .10799 to .06126 over missions 2–5. On an uneven schedule they completed 236 of 360 versus 233 for discounting. Stable conditions favored discounting by one mission. The full log reproduced byte for byte. All 55 tests passed.
+
 ## December 26, 2026 · Learning from practice
 
 [Experiment and setup](research/self_practice.md) · [Practice records](research/self_practice.jsonl) · [Offline controls](research/offline_replay.jsonl)
