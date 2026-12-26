@@ -1,5 +1,18 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Learning from practice
+
+PCA can learn which deliveries to attempt from simulator feedback without expert plans. With replay and novelty-based exploration it completed 448 of 576 trials. A hand-written rule completed 449. On fresh layouts a new network trained on saved experience completed 407 of 576, compared with one when rewards were shuffled.
+
+[Experiment and reproduction](research/self_practice.md) · [Practice results](research/self_practice.jsonl) · [Offline results](research/offline_replay.jsonl)
+
+Try the local checkpoints with the English demo.
+
+```powershell
+python scripts/learned_delivery.py --mode replay
+python scripts/learned_delivery.py --mode novelty --hide crate --regime certain --budget 20
+```
+
 ## Learning to plan
 
 PCA can now rank subgoals learned from primitive demonstrations, predict mission success, reuse mined action patterns and simulate the most promising alternatives. The new experiment also tests inspection of missing locations and transfer from ring maps to line and star maps.
