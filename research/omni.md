@@ -96,3 +96,94 @@ fixed smoke batches, not the final held-out evaluation. The input manifests
 are frozen and checked by digest on restart. This timed experiment does not
 automatically incorporate newly downloaded shards. The prior trainer's
 inbox functionality remains available separately.
+
+## Frozen evaluation protocol
+
+The initialization carries all previous weights from Studio step 4,418.
+New heads are initially untrained and the visual backbone uses its published
+ImageNet weights. Fresh-head baselines measure learning since expansion.
+Legacy caption, prose and matching scores compare directly across models.
+Unrelated loss scales, especially bytes versus subwords, are not comparable.
+
+* Object recognition uses the highest-scoring class from the presence head
+  and accepts any of the retained annotations. Always answering person hits
+  612 of 1,177 images. The image-shift control rotates predictions one row
+  within each group of twelve. The coarse control downsamples 128 to 64 then
+  interpolates back to 128 at evaluation time. It is not a retrained model.
+* Detection uses the highest logit per slot, ignores empty predictions,
+  sorts by confidence and greedily matches remaining ground truth of the
+  same class at intersection over union of at least 0.50. One box can earn
+  at most one match. Precision divides by nonempty predictions, recall by
+  3,709 annotations. These scores are not official COCO average precision.
+* Compare caption cost and RGB MSE against a one-position rotation in the
+  same batch. Teacher forcing supplies preceding caption characters. Low
+  cost does not guarantee successful free generation.
+* Speech evaluates all 500 examples from one unseen speaker. Classification
+  accuracy differs from free transcription. Compare predicted log spectra
+  with the true spoken digit and a different digit prompt. The samples use
+  32 iterations of Griffin-Lim and normalize each waveform to half peak.
+* Video uses four frames at positions 8, 13, 18, 23 of each held-out
+  32-frame sequence. Repeated first frames and reversed sequences test
+  motion dependence. The order task scores ten forward plus ten reversed
+  sequences. Compare generated motion magnitude against the actual videos.
+  Static scenery can dominate absolute pixel errors.
+* Language scores 45,696 next-piece predictions from The Time Machine using
+  non-overlapping target blocks of 128 pieces. Lower natural-log loss is
+  better. No deterministic decoding can directly be inferred from this loss.
+* The legacy full-pool retrieval and caption comparison reuse the original
+  519 examples and domain-specific candidate pools. Main comparisons use
+  raw scores, with the same duplicate-caption allowance and memory checks
+  as the [grounding study](grounding.md).
+
+## Local setup and commands
+
+The original laptop uses Python 3.13 with torch 2.10.0+cu128 and
+torchvision 0.25.0+cu128. Use compatible matched wheels for your device.
+Keep roughly 8 GB free for a fresh import plus the earlier corpus. Inputs
+and checkpoints stay under the ignored train/runs path. The following
+commands illustrate a fresh run from the original Studio checkpoint.
+Do not launch on top of the current writer. The earlier book sources are
+cached under train/runs/sources. Original art inbox shards must match the Studio
+checkpoint's recorded history.
+
+```powershell
+$py = ".\lrm-matrix\Scripts\python.exe"
+$data = "train/runs/omni-data"
+$run = "train/runs/omni"
+& $py -m pip install -r requirements-data.txt
+& $py -m data_pipeline.omni_fetch $data audio
+& $py -m data_pipeline.omni_fetch $data video
+& $py -m data_pipeline.objects $data --count 8
+& $py -m data_pipeline.omni_media $data speech video language
+& $py -m train.omni --run $run --data $data --init train/runs/studio/latest.pt --seconds 3600 --forever
+```
+
+To inspect, request a clean stop or resume, use these separately. Wait for
+the stopped event and process exit before removing the marker. Reboot does
+not restart training. The writer saves every 500 updates, at the first full
+cycle and on a clean stop. A forced exit can lose up to 500 updates. A
+1 GiB free-space check precedes each checkpoint. The timer resumes from
+the saved cumulative seconds. The recorded run keeps training after one hour.
+If running indefinitely, monitor available power, heat and disk space.
+
+```powershell
+Get-Content train/runs/omni/progress.jsonl -Tail 3
+Get-Content train/runs/omni.err -Tail 5
+New-Item -ItemType File -Path train/runs/omni/STOP
+# After the stopped event, when ready to continue
+Remove-Item -LiteralPath train/runs/omni/STOP
+& $py -m train.omni --run $run --data $data --resume --seconds 3600 --forever
+```
+
+To score and sample from a fixed checkpoint use the following commands.
+CPU evaluation avoids reserving a second CUDA context. The sample script
+writes predicted boxes and ground truth side by side, generates scenes
+from the annotation text, exports ten clips, spoken digit predictions,
+action captions, text completions, and predictions on the legacy prompts.
+The multi-action GIF places bend, run and one-handed wave left to right.
+
+```powershell
+& $py -m scripts.omni_eval "$run/timed.pt"
+& $py -m scripts.omni_samples "$run/timed.pt"
+& $py -m unittest discover -s tests
+```
