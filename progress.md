@@ -1,8 +1,14 @@
 # PCA progress log
 
+## December 26, 2026 · Learning from practice
+
+[Experiment and setup](research/self_practice.md) · [Practice records](research/self_practice.jsonl) · [Offline controls](research/offline_replay.jsonl)
+
+Random exploration recovered four delivery programs. On excluded layouts the final recent-only network completed 428 of 576 trials, replay completed 442 and novelty with replay completed 448. The hand-written rule completed 449. A fresh network trained from the saved replay samples completed 407 of 576 on a second suite, compared with one using shuffled rewards. The English demo now supports all three practice modes. Future tests should vary curriculum order and change action reliability to separate retention from transfer.
+
 ## December 25, 2026 · Learning to plan
 
-**Current milestone** — [Run the learned planner](research/learning_to_plan.md). A neural policy ranks cargo and destination proposals. A learned return score and a frozen transition model support alternative simulations. The previous search planner remains available.
+[Run the learned planner](research/learning_to_plan.md). A neural policy ranks cargo and destination proposals. A learned return score and a frozen transition model support alternative simulations. The previous search planner remains available.
 
 | Stage | Result |
 |---|---|
