@@ -7,7 +7,7 @@ from statistics import mean
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from scripts.discover_rules import (BATCH, MODES, OUTPUTS, PASSIVE, SCHEDULES, TRAIN,
+from scripts.discover_rules import (BATCH, MODES, OUTPUTS, PASSIVE, SCHEDULES, SWITCHES, TRAIN,
                                     parents, truth)
 
 
@@ -39,6 +39,11 @@ def summarize(rows):
     correct = tag = 0
     events = Counter()
     for row in rows:
+        actual = SWITCHES.get(row["schedule"], (0,)*10)[row["block"]]
+        if row["boundary"] is not None:
+            events["detected" if actual else "false_alarm"] += 1
+            if actual and abs(row["boundary"]-actual) <= 3:
+                events["within_three"] += 1
         code = SCHEDULES[row["schedule"]][row["block"]]
         expected = parents(truth(tuple(map(int, code))))
         for name, target in expected.items():
@@ -47,6 +52,8 @@ def summarize(rows):
             tag += "tag" in record["parents"]
             events[record["event"]] += 1
     return dict(correct=correct, tag=tag, new=events["new"], recall=events["recall"],
+                detected=events["detected"], false_alarm=events["false_alarm"],
+                within_three=events["within_three"],
                 success=sum(r["success"] for r in rows), oracle=sum(r["oracle"] for r in rows),
                 **{k: round(mean(r[k] for r in rows), 5) for k in ("mse", "effect", "regret")})
 
@@ -55,7 +62,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--input", type=Path, default=Path("research/discovery.jsonl"))
     groups = read_results(parser.parse_args().input)
-    for names in [(s,) for s in SCHEDULES] + [("joint", "partial")]:
+    for names in [(s,) for s in SCHEDULES] + [("joint", "partial"), ("offset", "irregular")]:
         for mode in MODES:
             rows = [r for s in names for r in groups[s, mode]]
             print("+".join(names), mode, json.dumps(summarize(rows)))
