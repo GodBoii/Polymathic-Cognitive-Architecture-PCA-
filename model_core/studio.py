@@ -87,7 +87,7 @@ class StudioPCA(UnifiedPCA):
         scores = self._decode_text(target[:, :-1], z, target[:, :-1].eq(3))
         return F.cross_entropy(scores.transpose(1, 2), target[:, 1:], ignore_index=3)
 
-    def forward(self, image, caption, prefix, continuation, ids):
+    def forward(self, image, caption, prefix, continuation, ids, detail=None, groups=None):
         visual = self.encode(image=image)
         language = self.encode(text=caption, mask=caption.ne(3))
         vi, tx = self.features(visual), self.features(language)
@@ -106,4 +106,9 @@ class StudioPCA(UnifiedPCA):
                        align=align, invariant=invariant, codec=reconstruction, flow=flow)
         loss = (metrics["caption"] + metrics["prose"] + metrics["image"] + reconstruction
                 + flow + 0.15 * (align + invariant))
+        if detail is not None:
+            from model_core.grounding import grounded_losses
+            extra = grounded_losses(self, visual, vi, tx, caption, detail, groups)
+            metrics.update(extra)
+            loss = loss + 0.35 * extra["semantic"] + 0.2 * extra["detailed"] + 0.8 * extra["ranked"] + 0.5 * extra["describe"]
         return loss, metrics, (vi.detach(), tx.detach(), ids)
