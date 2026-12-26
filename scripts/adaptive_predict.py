@@ -37,7 +37,7 @@ def predict(path, text, context, output, tokenizer, seed, recovery=False):
     if recovery:
         from scripts.ask import answer as grounded_answer
         result["original_answer"] = result["answer"]
-        result["evidence"] = grounded_answer(text, context)
+        result["evidence"] = grounded_answer(text, context, legacy=True)
         result["answer"] = result["evidence"]["answer"]
     if len(text.encode()) <= 238:
         tokens = ids([text])
