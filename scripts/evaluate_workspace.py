@@ -1,5 +1,6 @@
 """Measure final rendered answers and abstentions through the public session API."""
 from collections import Counter
+import argparse
 import json
 from pathlib import Path
 import random
@@ -32,7 +33,10 @@ def evaluate(session,rows):
 
 if __name__=="__main__":
     torch.set_num_threads(2)
-    with Session(device="cuda") as session:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--strict",action="store_true")
+    args = parser.parse_args()
+    with Session(device="cuda",strict=args.strict) as session:
         rows = examples(Path("train/runs"),session.sp)[2]
         random.Random(82).shuffle(rows)
         print(json.dumps(evaluate(session,rows)))
