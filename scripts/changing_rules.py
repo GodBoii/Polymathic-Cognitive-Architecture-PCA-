@@ -20,7 +20,10 @@ SCHEDULES = {
     "joint": ("normal", "reversed", "normal", "reversed", "normal"),
     "reverse": ("reversed", "normal", "reversed", "normal", "reversed"),
     "partial": ("normal", "grips_only", "reversed", "doors_only", "normal"),
+    "uneven": ("reversed", "grips_only", "normal", "reversed", "normal", "grips_only", "reversed"),
 }
+LENGTHS = {name: (24,)*5 for name in SCHEDULES}
+LENGTHS["uneven"] = (17, 9, 29, 12, 21, 8, 24)
 MODES = ("reset", "pooled", "decay", "contexts", "online", "informed")
 PROBES = ("grip/cloth", "grip/metal") + tuple(f"door/{a}-{b}/loaded" for a, b in DOORS)
 
@@ -57,8 +60,8 @@ def run_stream(data, seed, schedule, mode):
     memory = RuleMemory() if mode in ("contexts", "online") else Experience()
     rows = []
     for phase, regime in enumerate(SCHEDULES[schedule]):
-        for step in range(24):
-            index = phase*24+step
+        for _ in range(LENGTHS[schedule][phase]):
+            index = len(rows) + (120 if schedule == "uneven" else 0)
             task = challenge(index)
             if mode == "reset":
                 memory = Experience()
