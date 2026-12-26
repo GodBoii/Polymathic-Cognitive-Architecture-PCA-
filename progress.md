@@ -1,5 +1,11 @@
 # PCA progress log
 
+## December 26, 2026 · Representation learning and abstraction discovery
+
+[Methods and reproduction](research/representations.md) · [58,752 trial records](research/representations.jsonl) · [Demo](scripts/representation_demo.py)
+
+Combined masked object perception, transferable category groupings, three-input causal explanations, intervention-based hidden-state inference and five-turn planning. Source perception selected four categories in 17 of 18 runs and five in one. The 12-seed follow-up found a 284-delivery transfer gain in 2,304 trials with 24 examples. The advantage disappeared at 96 examples. On independent hidden gates, deliberate probes completed 414 of 576 versus 266 without probing and 415 with random probes. Saved concepts reproduced the same decisions in another process. The full ledger reproduced byte for byte and 72 tests passed.
+
 ## December 26, 2026 · Autonomous rule discovery
 
 [Experiment and limitations](research/discovery.md) · [2,100 review records](research/discovery.jsonl) · [Live demo](scripts/discovery_demo.py)
