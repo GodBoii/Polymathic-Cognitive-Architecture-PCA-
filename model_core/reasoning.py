@@ -50,6 +50,38 @@ def conflict(question, passage):
     match = re.fullmatch(r"(?i)(where|when) was (.+?) born\??",question.strip())
     if not match:
         return False
-    prefix = re.escape(match[2])+r"\s+was\s+born\s+"
+    prefix = r"\b"+re.escape(match[2])+r"\s+was\s+born\s+"
     suffix = r"in\s+([^.,;\n]+?)(?=\s+in\s+\d|[.,;\n]|$)" if match[1].lower()=="where" else r"[^.;\n]*?\b(\d{4})\b"
     return len({s.casefold().strip() for s in re.findall(prefix+suffix,passage,re.I)})>1
+
+
+def supports_relation(question, passage, bounds):
+    """Require explicit subject, positive predicate and candidate in the same clause."""
+    q = question.strip().rstrip("?").casefold()
+    patterns = (
+        (r"(where|when) was (.+?) (born|founded|built|established|created|invented)",
+         r"\b{subject}\s+was\s+{verb}\s+"),
+        (r"(where|when) did (.+?) (die|live|work|study|move|arrive)",
+         r"\b{subject}\s+{verb}\s+"),
+    )
+    past = dict(die="died",live="lived",work="worked",study="studied",move="moved",arrive="arrived")
+    for pattern,template in patterns:
+        match = re.fullmatch(pattern,q)
+        if not match:
+            continue
+        kind,subject,verb = match.groups()
+        start,end = bounds
+        candidate = passage[start:end]
+        if kind=="where" and not any(c.isalpha() for c in candidate):
+            return False
+        if kind=="when" and not re.search(r"\d|century|year|month|week|day",candidate,re.I):
+            return False
+        prefix = template.format(subject=re.escape(subject),verb=past.get(verb,verb))
+        for hit in re.finditer(prefix,passage[:start],re.I):
+            between = passage[hit.end():start]
+            if re.search(r"[.;!?\n]|\b(?:but|not|never|and|later|before|after)\b",between,re.I):
+                continue
+            if len(between.split())<=8:
+                return True
+        return False
+    return True
