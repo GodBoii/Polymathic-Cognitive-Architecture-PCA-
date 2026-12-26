@@ -5,6 +5,7 @@ import os
 import random
 import shutil
 import time
+from collections import Counter
 from pathlib import Path
 
 import torch
@@ -34,6 +35,18 @@ def validate(model, stream, device, indices):
                   retrieval_hits=int((similarities.argmax(1) == torch.arange(len(ids), device=device)).sum()))
     model.train()
     return result
+
+
+def domains(model, stream, device):
+    counts = Counter(stream.domains[x[-1]] for x in stream.train)
+    results = {}
+    for domain in sorted(counts):
+        indices = [i for i, x in enumerate(stream.val) if stream.domains[x[-1]] == domain]
+        stats = validate(model, stream, device, indices[:16]) if len(indices) > 1 else {}
+        if domain == "photos":
+            stats.pop("prose", None)
+        results[domain] = dict(train=counts[domain], val=len(indices), **stats)
+    return results
 
 
 def update(model, opt, stream, rng, settings):
@@ -83,7 +96,7 @@ def report(run, **entry):
         path.replace(run / "previous.jsonl")
     with path.open("a", encoding="utf8") as f:
         print(line, file=f)
-    if entry["event"] != "checkpoint":
+    if entry["event"] not in ("checkpoint", "domains"):
         print(line, flush=True)
 
 
@@ -120,6 +133,7 @@ def train(args):
     report(run, event="start", step=step, pid=os.getpid(), settings=settings, anchor=anchor,
            parameters=sum(p.numel() for p in model.parameters()), train=len(stream.train),
            val=len(stream.val), initial=validate(model, stream, device, range(anchor)))
+    report(run, event="domains", step=step, scores=domains(model, stream, device))
     end = step + args.steps
     while args.forever or step < end:
         if (run / "STOP").exists():
@@ -139,6 +153,7 @@ def train(args):
             recent = validate(model, stream, device, range(max(0, len(stream.val) - 16), len(stream.val)))
             checkpoint(run, model, opt, rng, stream, settings, step, anchor)
             peak = torch.cuda.max_memory_allocated() // 2**20 if device == "cuda" else 0
+            report(run, event="domains", step=step, scores=domains(model, stream, device))
             report(run, event="checkpoint", step=step, loss=loss, anchor=old, recent=recent,
                    filled=int((model.ids >= 0).sum()), peak_mib=peak, update_seconds=elapsed,
                    train=len(stream.train), val=len(stream.val), shards=len(stream.history))
