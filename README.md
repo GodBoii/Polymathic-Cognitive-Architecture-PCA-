@@ -5,8 +5,10 @@
 [Studio training guide, stop and resume commands, and results](research/rtx3050.md)
 · [Model](model_core/studio.py) · [Trainer](train/studio.py) · [Audit](scripts/studio_audit.py)
 
-The 20.9M-parameter experiment trains on Cleveland Museum of Art CC0 images,
-captions and catalogue prose. It adds contrastive feature learning, a 512-entry
+The 20.9M-parameter experiment now trains on art, stock photos, illustrated
+astronomy, scanned patents and literary prose. See the [mixed corpus,
+checkpoint comparisons and generation commands](research/mixed.md).
+It uses contrastive feature learning, a 512-entry
 memory and a learned image codec with conditional flow generation. Early
 outputs remain low quality. The digit and simulator studies below use separate
 checkpoints.
