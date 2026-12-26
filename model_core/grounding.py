@@ -3,6 +3,12 @@ import torch
 from torch.nn import functional as F
 
 
+def calibrated_similarity(images, texts):
+    """Subtract each candidate's average affinity on both sides of a gallery."""
+    scores = images.float() @ texts.float().T
+    return scores - scores.mean(0, keepdim=True) - scores.mean(1, keepdim=True) + scores.mean()
+
+
 def competitors(caption, groups, scores):
     duplicate = caption[:, None].eq(caption[None]).all(-1)
     valid = groups[:, None].eq(groups[None]) & ~duplicate
