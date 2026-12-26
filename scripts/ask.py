@@ -16,10 +16,17 @@ def restore(model, path):
     return model.eval()
 
 
-def answer(question, context="", root=Path("train/runs"), language=None, model_only=False):
+def answer(question, context="", root=Path("train/runs"), language=None, model_only=False,
+           legacy=False, bundle=None, strict=False):
     if not question.strip() or (model_only and (context or language)):
         raise ValueError("Supply a question and choose either evidence or model-only mode")
     folder = root/"recovery"
+    if (bundle is not None or strict) and (legacy or model_only):
+        raise ValueError("Choose either integrated or legacy inference")
+    if not legacy and not model_only:
+        from model_core.inference import Session
+        with Session(bundle or root/"integrated/pca.pt",strict=strict) as session:
+            return session.answer(question,context,language)
     if model_only:
         sp = spm.SentencePieceProcessor(model_file=str(root/"omni-data/pieces.model"))
         prompt = sp.encode("Question: "+question+"\nAnswer:", add_bos=True)
@@ -54,7 +61,11 @@ if __name__ == "__main__":
     parser.add_argument("--context", default="")
     parser.add_argument("--language")
     parser.add_argument("--model-only", action="store_true")
+    parser.add_argument("--legacy", action="store_true")
+    parser.add_argument("--bundle", type=Path)
+    parser.add_argument("--strict",action="store_true")
     args = parser.parse_args()
     torch.set_num_threads(2)
     print(json.dumps(answer(args.question, args.context, language=args.language,
-                            model_only=args.model_only), ensure_ascii=True))
+                            model_only=args.model_only,legacy=args.legacy,bundle=args.bundle,
+                            strict=args.strict), ensure_ascii=True))
