@@ -1,5 +1,18 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Discovering rules through experiments
+
+PCA can choose controlled trials, compare possible causes of pickup failures and spills, and use observed state changes to plan a delivery. When rules switched inside an experiment batch, checking for a change raised completions from 1,205 to 1,300 of 1,920. Random experiments with the same check completed 1,273.
+
+[Methods, findings and limits](research/discovery.md) · [Experiment records](research/discovery.jsonl) · [Progress](progress.md)
+
+Run the live experiment or summarize the published results. This simulator uses no trained checkpoints.
+
+```powershell
+python scripts/discovery_demo.py --schedule irregular --mode split --seed 42 --cargo 7
+python scripts/discovery_summary.py
+```
+
 ## Continual learning under changing rules
 
 PCA can keep separate memories of recurring grip and door conditions across deliveries. On three switching schedules it completed 700 of 1,080 missions versus 690 with discounted counts. Its forecasts were worse immediately after a switch and recovered faster once it saw new outcomes.
