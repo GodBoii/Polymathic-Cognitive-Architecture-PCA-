@@ -35,8 +35,9 @@ if __name__=="__main__":
     torch.set_num_threads(2)
     parser = argparse.ArgumentParser()
     parser.add_argument("--strict",action="store_true")
+    parser.add_argument("--bundle",type=Path,default=Path("train/runs/integrated/pca.pt"))
     args = parser.parse_args()
-    with Session(device="cuda",strict=args.strict) as session:
+    with Session(args.bundle,device="cuda",strict=args.strict) as session:
         rows = examples(Path("train/runs"),session.sp)[2]
         random.Random(82).shuffle(rows)
         print(json.dumps(evaluate(session,rows)))
