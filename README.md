@@ -1,5 +1,16 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Continuous training on the RTX 3050
+
+[Studio training guide, stop and resume commands, and results](research/rtx3050.md)
+· [Model](model_core/studio.py) · [Trainer](train/studio.py) · [Audit](scripts/studio_audit.py)
+
+The 20.9M-parameter experiment trains on Cleveland Museum of Art CC0 images,
+captions and catalogue prose. It adds contrastive feature learning, a 512-entry
+memory and a learned image codec with conditional flow generation. Early
+outputs remain low quality. The digit and simulator studies below use separate
+checkpoints.
+
 ## Unified multimodal training
 
 One small shared model now reads and generates UTF-8 text, RGB images,
