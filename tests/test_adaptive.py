@@ -4,6 +4,7 @@ import unittest
 import torch
 
 from data_pipeline.grid_words import spans
+from data_pipeline.adaptive import Expanded
 from data_pipeline.instruction_pairs import example
 from data_pipeline.unified_pairs import tokens
 from model_core.adaptive import AdaptiveOmni, giou
@@ -42,6 +43,24 @@ class AdaptiveTests(unittest.TestCase):
         ids, start, _ = example(Fake(), row)
         self.assertEqual(ids[start:start+8].tolist(), [*b"Answer.", 2])
         self.assertIsNone(example(Fake(), row, 10))
+
+    def test_answer_mask_boundary_and_padding(self):
+        data = Expanded.__new__(Expanded)
+        data.instructions = torch.tensor([[1, 5, 6, 8, 9, 2, 3], [1, 7, 8, 2, 3, 3, 3]])
+        data.starts = torch.tensor([3, 2])
+        x, targets = data.extra("instruction", [0, 1], "cpu")
+        self.assertEqual(x.shape, (2, 6))
+        self.assertEqual(targets.tolist(), [[-100,-100,8,9,2], [-100,8,2,-100,-100]])
+
+    def test_counterexample_uses_same_recording(self):
+        data = Expanded.__new__(Expanded)
+        data.av_labels = torch.tensor([1, 4, 3, 5])
+        data.av_wave = torch.zeros(4, 6144)
+        data.av_clips = torch.arange(4)[:, None, None, None, None].expand(4, 4, 64, 64, 3)
+        _, correct, labels, _, wrong = data.extra("av", [1, 3, 2], "cpu")
+        self.assertEqual(labels.tolist(), [4, 5, 3])
+        torch.testing.assert_close(correct[:, 0, 0, 0, 0], torch.tensor([1., 3., 2.])/127.5-1)
+        torch.testing.assert_close(wrong[:, 0, 0, 0, 0], torch.tensor([0., 2., 3.])/127.5-1)
 
     def test_new_gradients_and_output_shapes(self):
         before = torch.get_num_threads()
