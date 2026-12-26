@@ -1,5 +1,16 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Integrated workspace
+
+[Architecture and usage](research/integrated.md) · [Measurements](research/integrated_results.jsonl) · [Session API](model_core/inference.py)
+
+The default question command uses the local 32.57M parameter bundle at
+`train/runs/integrated/pca.pt`. The workspace selects and checks evidence
+before rendering. It can decline unsupported requests. Strict mode returned
+228 exact answers among 325 responses on 1,413 passage questions.
+Independent factual recall remains unreliable. Use `--legacy` to compare
+the previous reader.
+
 ## Evidence reading and workspace experiments
 
 [Failure analysis and commands](research/recovery.md) · [Measurements](research/recovery_results.jsonl) · [Ask a question](scripts/ask.py)
