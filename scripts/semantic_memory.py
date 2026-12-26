@@ -48,7 +48,8 @@ def rank(questions, similarity, vocabulary):
 @torch.inference_mode()
 def vector(sp,model,questions):
     prompts = [torch.tensor(sp.encode("Question: "+q+"\nAnswer:",add_bos=True)) for q in questions]
-    state, _, _ = model.think(pad_sequence(prompts,batch_first=True,padding_value=3))
+    inputs = pad_sequence(prompts,batch_first=True,padding_value=3)
+    state, _, _ = model.think(inputs.to(next(model.parameters()).device))
     return F.normalize(state,dim=1)
 
 
