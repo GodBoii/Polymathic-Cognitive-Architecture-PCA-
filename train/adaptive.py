@@ -19,9 +19,9 @@ BASE = {"scene": 3, "instruction": 2, "av": 2, "language": 1,
         "speech": 1, "video": 1, "replay": 1}
 
 
-def probabilities(losses, initial, best):
+def probabilities(losses, initial, best, base=BASE):
     # Floor all tasks at half their base weight. Increase weight on plateaus and regressions.
-    weights = BASE.copy()
+    weights = base.copy()
     for key, value in losses.items():
         ratio = value / max(initial[key], 1e-6)
         drift = max(0., value/max(best[key], 1e-6) - 1)
