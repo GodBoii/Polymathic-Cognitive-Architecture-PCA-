@@ -7,17 +7,19 @@ import sys
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from model_core.abstractions import Belief, Categories, fit_rules
+from model_core.abstractions import Belief, Categories, fit_rules, pair_probabilities, partitions
 from model_core.consequences import Consequences
 from scripts.intervention_world import completion, transitions
 from scripts.latent_world import PAIRS, execute, laws, signatures, testing, training
 
 SEEDS = range(42, 48)
+REPLICATION = range(48, 60)
 N = 192
 SOURCE = ("full", "two_inputs", "lookup", "single_view", "no_probe", "random_probe", "informed")
 TARGET = SOURCE + ("frozen", "refit", "fresh", "shuffled")
 BENCHES = {"source": SOURCE, "target": TARGET, "independent": ("full", "no_probe", "random_probe"),
            "target24": ("full", "refit", "fresh"), "target48": ("full", "refit", "fresh")}
+FOLLOWUP = {b: ("full", "refit", "fresh", "random_concepts") for b in ("target24", "target48", "target")}
 
 
 def infer(model, x):
@@ -47,8 +49,7 @@ def evaluate(seed, target, mode, model, rates, dynamics, cases):
     k = len(model.centers)
     if mode == "single_view":
         x = x[:, :, :1]
-    prior = infer(model, x)
-    pair_prior = (prior[:, 0, :, None]*prior[:, 1, None, :]).reshape(N, k*k)
+    pair_prior = pair_probabilities(model, x)
     values = dynamics.values(rates.reshape(-1, 3), 5, 3)[:, 0].reshape(-1, 4)
     # Only the evaluator uses the true channel prototypes and the physical laws.
     mapping = np.linalg.norm(model.centers[:, None]-signatures(seed), axis=2).argmin(axis=1)
@@ -83,14 +84,24 @@ def evaluate(seed, target, mode, model, rates, dynamics, cases):
     return rows
 
 
-def run(seed):
+def random_concepts(k, concepts, seed):
+    rng = np.random.default_rng(seed+7000)
+    groups = partitions(k)
+    chosen = set()
+    for role in range(2):
+        count = sum(r == role for r, _ in concepts)
+        chosen.update((role, groups[j]) for j in rng.choice(len(groups), count, replace=False))
+    return chosen
+
+
+def run(seed, benches=BENCHES):
     source = training(seed, False, 768)
     model = Categories.fit(source[0][:160].reshape(-1, 4, 16), seed)
     k = len(model.centers)
     source_ids = infer(model, source[0]).argmax(-1)
     original, concepts, rules = fit_rules(k, source_ids, *source[1:])
     destination = training(seed, True, 96)
-    for bench, modes in BENCHES.items():
+    for bench, modes in benches.items():
         target = bench != "source"
         count = {"target24": 24, "target48": 48}.get(bench, 96)
         x, actions, y = (tuple(v[:count] for v in destination) if target else source)
@@ -110,6 +121,9 @@ def run(seed):
                 rates, explanation = original, rules
             elif mode == "refit":
                 rates, _, explanation = fit_rules(k, ids, actions, y)
+            elif mode == "random_concepts":
+                rates, _, explanation = fit_rules(k, ids, actions, y,
+                                                   concepts=random_concepts(k, concepts, seed))
             elif mode == "fresh":
                 encoder = Categories.fit(x.reshape(-1, 4, 16), seed)
                 fresh = infer(encoder, x).argmax(-1)
@@ -130,8 +144,8 @@ def main():
     args = parser.parse_args()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("x", encoding="utf8") as out:
-        for seed in SEEDS:
-            for row in run(seed):
+        for seed in (*SEEDS, *REPLICATION):
+            for row in run(seed, BENCHES if seed in SEEDS else FOLLOWUP):
                 print(json.dumps(row, separators=(",", ":")), file=out, flush=True)
             print(seed, flush=True)
 
