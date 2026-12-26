@@ -72,6 +72,12 @@ class SpaceTimeFlow(nn.Module):
         noise = self.noise(x)
         prediction = self.velocity(noise.lerp(x, t), t, z).float()
         cost = F.mse_loss(prediction, x-noise)
+        if getattr(self, "rank_prompts", False) and len(x) > 1:
+            # Compare conditions at identical noise and time, including on video.
+            wrong = self.velocity(noise.lerp(x, t), t, z.roll(1, 0)).float()
+            target = x-noise
+            error = lambda v: (v-target).square().flatten(1).mean(1)
+            cost = cost + .2*F.relu(.02 + error(prediction) - error(wrong)).mean()
         if x.size(2) > 1:
             cost = cost + .3 * F.l1_loss(prediction.diff(dim=2), (x-noise).diff(dim=2))
         return cost
