@@ -8,13 +8,15 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from model_core.causal_discovery import Designs, Discovery
+from model_core.consequences import Consequences
 from scripts.intervention_world import (HELD, INPUTS, OUTPUTS, PASSIVE, SETTINGS, TRAIN,
-                                        completion, deliver, truth)
+                                        completion, deliver, transitions, truth)
 
 SCHEDULES = {
     "stable": ("000",)*10,
     "joint": ("000", "000", "111", "111", "222", "222", "000", "000", "111", "111"),
     "partial": ("111", "111", "211", "201", "202", "102", "112", "111", "000", "111"),
+    "offset": ("000", "111", "111", "222", "222", "000", "000", "111", "111", "222"),
 }
 MODES = ("active", "random", "passive", "pool", "replace")
 TEST = np.array([4*h+k for h in HELD for k in range(4)])
@@ -38,11 +40,11 @@ def parents(rates):
     return result
 
 
-def assess(predicted, env, draws):
+def assess(predicted, env, draws, dynamics):
     actual = truth(env)
     p, q = predicted[TEST], actual[TEST]
     score = completion(q).reshape(-1, 4)
-    chosen = completion(p).reshape(-1, 4).argmax(axis=1)
+    chosen = dynamics.values(p, budget=5, goal=3)[:, 0].reshape(-1, 4).argmax(axis=1)
     successes = oracle = 0
     for h, choice, best, trials in zip(HELD, chosen, score.argmax(axis=1), draws):
         for trial in trials:
@@ -60,23 +62,27 @@ def stream(seed, schedule, mode):
     noise = np.random.default_rng(seed+1000)
     strategy = mode if mode in ("pool", "replace") else "archive"
     agent = Discovery(DESIGN, OUTPUTS, strategy)
+    dynamics = Consequences(len(OUTPUTS), 4)
     for block, code in enumerate(SCHEDULES[schedule]):
         env = tuple(map(int, code))
-        actual = truth(env)
+        switch = (0, 13, 0, 21, 0, 8, 0, 17, 0, 24)[block] if schedule == "offset" else 0
         trials = []
-        for uniforms in noise.random((BATCH, 3)):
+        for step, uniforms in enumerate(noise.random((BATCH, 3))):
+            previous = SCHEDULES[schedule][block-1]
+            actual = truth(tuple(map(int, previous)) if step < switch else env)
             if mode in ("random", "passive"):
                 index = int(rng.choice(PASSIVE if mode == "passive" else TRAIN))
             else:
                 index = agent.choose(TRAIN, rng)
             bits = (uniforms < actual[index]).astype(int).tolist()
             agent.observe(index, bits)
+            dynamics.observe(bits, transitions(tuple(bits)))
             trials.append([index, *bits])
         report = agent.consolidate()
         draws = noise.random((len(HELD), 4, 5, 3))
-        metrics = assess(agent.predict_current(), env, draws)
+        metrics = assess(agent.predict_current(), env, draws, dynamics)
         yield dict(seed=seed, schedule=schedule, mode=mode, block=block, report=report,
-                   trials=trials, **metrics)
+                   trials=trials, patterns=int(dynamics.seen[:, 0].sum()), **metrics)
 
 
 def main():
