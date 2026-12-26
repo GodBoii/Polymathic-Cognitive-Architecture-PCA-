@@ -31,13 +31,20 @@ def answer(question, context="", root=Path("train/runs"), language=None, model_o
     evidence = (dict(context=context, source="user", method="provided passage") if context else
                 retrieve(folder/"evidence.sqlite", question, language))
     if evidence is None:
-        return dict(answer=None, method="insufficient evidence")
+        result = dict(answer=None, method="insufficient evidence")
+        if (folder/"semantic.pt").exists() and language in (None, "en"):
+            from scripts.semantic_memory import related
+            result["related_training_questions"] = related(root, question)
+        return result
     if "context" in evidence:
         if language:
             raise ValueError("Language selection requires a stored multilingual fact")
-        model = restore(Reader(), folder/"reader.pt")
+        weights = folder/"span_policy.pt"
+        if not weights.exists():
+            weights = folder/"reader.pt"
+        model = restore(Reader(), weights)
         text, reads = extract(model, evidence["context"], question)
-        evidence.update(answer=text, reads=reads)
+        evidence.update(answer=text, reads=reads, reader=weights.name)
     return evidence
 
 
