@@ -148,3 +148,74 @@ earlier corpus uses the same 45,696 held-out pieces as before. The scene
 test retains the earlier four-box cap and IoU 0.50 definition. A lower
 pixel error can reward bland outputs. For visual inspection, compare the
 same four scenes, three actions and random seed 42 across checkpoints.
+
+## First frozen comparison
+
+[Results and raw predictions](adaptive_results.jsonl). The initial snapshot
+contains inherited Omni step 68,543 with newly initialized extension modules.
+We froze the best development checkpoint through update 1,500 under the name
+selected.pt. The active job continues to update best.pt and latest.pt.
+This records one selected comparison. The development score went from
+1.000 to 1.055 at step 24, .887 at 250, .753 at 1,000 and .724 at 1,500.
+At 1,750 it rose to .773. The trainer kept 1,500 as best and increased
+the audiovisual weighted-draw probability from .103 to .248.
+
+| Held-out task | Previous or initial | Adaptive step 1,500 |
+|---|---:|---:|
+| Located objects, old 3,709 labels | 410 | 449 |
+| Box precision | 11.94% | 13.46% |
+| Box recall | 11.05% | 12.11% |
+| Top class present / 1,177 | 869 | 867 |
+| Located objects, 495 new labels | 61 | 65 |
+| Instruction loss per answer token | 5.587 | 4.824 |
+| Historical prose loss per token | 4.278 | 4.244 |
+| Spoken digit classification / 500 | 441 | 443 |
+| Action recognition / 10 | 7 | 8 |
+| Legacy exact caption retrieval / 519 | 31 | 39 |
+| Legacy paired preference / 519 | 385 | 374 |
+| Legacy image retrieval / 519 | 37 | 37 |
+| Direct scene MSE | .2766 | .2737 |
+| Direct video MAE | .0613 | .0678 |
+
+The 26,055-update one-hour checkpoint had 341 detections and the 54,000
+checkpoint had 382. The new detector still misses about 88% of objects.
+The sample train is labeled airplane in both box overlays. The caption
+decoder calls it a train, illustrating disagreement between the two heads.
+
+The eight-way GRID head had no counterpart in the older architecture.
+On 320 examples it moved from 15 correct at random initialization to
+238 fused (74.4%), 250 sound only (78.1%), 77 visual (24.1%), 40 still
+only (12.5%) and 228 with mismatched frames (71.3%). The paired synchrony
+score rose from 173 to 236. Binary match accuracy was 418/640. Sound
+dominates the current representation. Fusion has yet to beat sound alone.
+For the first test recording of each word the generated transcript got
+seven of eight, replacing bin with lay. This small preview is illustrative.
+
+The new flow decoder's image MSE on a fixed 64-scene subset fell from
+.7934 at initialization to .4782 with correct inputs and .4891 with
+shifted prompts at 1,500. The original direct decoder uses a different
+evaluation pool. Visual inspection shows diffuse colors and texture.
+For video, flow MAE fell from .6578 to .2851. Wrong prompts gave .2850.
+Flow movement magnitude was .2077 against .0287 for target frames, while
+the direct path gave .0058. The extra movement looks like flicker. Neither
+decoder reliably depicts the action. A text completion for the blue-box
+question was factually wrong despite lower instruction loss. Speech WAVs
+use the inherited magnitude predictor and Griffin-Lim reconstruction.
+No claim about synthesis intelligibility follows from recognition scores.
+
+The same seeds and scenes are used for both galleries. The direct and flow
+image columns receive text derived from annotations only. The generated
+video grid uses bend, run and wave. Local words.wav prompts are bin, lay,
+place, set, blue, green, red, white. Regenerate the recorded comparison
+on the original machine with these commands.
+
+```powershell
+& $py -m scripts.adaptive_eval "$run/selected.pt" --device cuda
+& $py -m scripts.adaptive_samples "$run/selected.pt"
+& $py -m scripts.adaptive_compare 1500
+```
+
+The complete suite passed 100 tests. Checks include decoder causality,
+initial box preservation, single assignment, gradients, answer masks,
+paired negatives and bounded scheduling. Exact restart of the new CUDA
+optimizer and long-term generalization remain unverified.
