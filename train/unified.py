@@ -6,7 +6,7 @@ from pathlib import Path
 
 import torch
 
-from data_pipeline.unified_pairs import decode, digits, fingerprint, manifest
+from data_pipeline.unified_pairs import decode, describe_fields, digits, fingerprint, manifest, tokens
 from model_core.config import ModelConfig
 from model_core.unified import Geometry, UnifiedPCA
 
@@ -19,18 +19,38 @@ def config(steps=1, width=64):
                        image_patch_size=2, video_patch_size=2, audio_patch_size=32)
 
 
-def objective(model, batch, step):
+def fields(text):
+    """Optional explicit two-field schema. Neither prompt contains a target."""
+    from torch.nn.utils.rnn import pad_sequence
+
+    rows = [decode(x).split(" ") for x in text]
+    if any(len(row) != 2 or not all(row) for row in rows):
+        raise ValueError("Expected two space-separated caption fields")
+    return [pad_sequence([tokens(value) for value in column], batch_first=True,
+                         padding_value=3).to(text.device) for column in zip(*rows)]
+
+
+def objective(model, batch, step, paired=False):
     text = batch["text"]
     media = {k: v for k, v in batch.items() if k != "text"}
     losses = model({"text": text, "mask": text.ne(3)}, media)
     # Round robin keeps each input independently useful.
     key = list(media)[step % len(media)]
-    losses.update(model({key: media[key]}, {"text": text}))
+    if paired:
+        parts = fields(text)
+        target = torch.nn.utils.rnn.pad_sequence(
+            [row for part in parts for row in part], batch_first=True, padding_value=3)
+        prompts = torch.stack([tokens("0"), tokens("1")]).to(text.device)
+        sources = {key: torch.cat([media[key]] * 2),
+                   "text": prompts.repeat_interleave(len(text), 0)}
+        losses.update(model(sources, {"text": target}))
+    else:
+        losses.update(model({key: media[key]}, {"text": text}))
     return losses["text"] + 4 * sum(v for k, v in losses.items() if k != "text")
 
 
 @torch.no_grad()
-def evaluate(model, data, batch_size):
+def evaluate(model, data, batch_size, paired=False):
     model.eval()
     n = len(data["text"])
     totals = {}
@@ -43,8 +63,11 @@ def evaluate(model, data, batch_size):
         pred = model.generate({"text": text, "mask": text.ne(3)}, keys)
         for key in keys:
             y = data[key]
-            captions = model.generate({key: y[ix]}, ["text"], data["text"].size(1))["text"]
-            actual = [decode(row) for row in captions]
+            if paired:
+                actual = describe_fields(model, {key: y[ix]}, data["text"].size(1))
+            else:
+                captions = model.generate({key: y[ix]}, ["text"], data["text"].size(1))["text"]
+                actual = [decode(row) for row in captions]
             for suffix, j in (("", ix), ("_shifted", alt)):
                 labels = expected if not suffix else [decode(row) for row in data["text"][j]]
                 hits = sum(a == b for a, b in zip(actual, labels))
@@ -71,10 +94,16 @@ def train(args):
     torch.manual_seed(args.seed)
     g = Geometry(side=args.side)
     splits = manifest(args.manifest, g) if args.manifest else digits(g, args.av)
+    paired = getattr(args, "fields", False)
+    if paired:
+        for split in splits:
+            fields(split["text"])
     cfg = config(args.refine, args.width)
     settings = dict(config=asdict(cfg), geometry=asdict(g), data=fingerprint(splits),
                     seed=args.seed, batch=args.batch, lr=args.lr, device=args.device,
                     threads=args.threads, modalities=list(splits[0]))
+    if paired:
+        settings["fields"] = True
     train_data, val = [{k: v.to(args.device) for k, v in s.items()} for s in splits]
     model = UnifiedPCA(cfg, g).to(args.device)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr)
@@ -84,8 +113,8 @@ def train(args):
     step = 0
     if args.resume or args.init:
         state = torch.load(args.init or checkpoint, map_location="cpu", weights_only=True)
-        for k in (settings if args.resume else ("config", "geometry")):
-            if settings[k] != state["settings"][k]:
+        for k in (settings.keys() | state["settings"].keys() if args.resume else ("config", "geometry")):
+            if settings.get(k) != state["settings"].get(k):
                 raise ValueError(f"Incompatible checkpoint: {k}")
         model.load_state_dict(state["model"])
         if args.resume:
@@ -103,7 +132,7 @@ def train(args):
         ix = torch.randint(len(train_data["text"]), (args.batch,))
         batch = {k: v[ix] for k, v in train_data.items()}
         opt.zero_grad(set_to_none=True)
-        loss = objective(model, batch, step)
+        loss = objective(model, batch, step, paired)
         if not torch.isfinite(loss):
             raise FloatingPointError("Nonfinite training loss")
         loss.backward()
@@ -112,7 +141,7 @@ def train(args):
         step += 1
         if step % args.every == 0 or (not args.forever and step == stop):
             save(run, model, opt, step, settings)
-            metrics = dict(step=step, loss=loss.item(), **evaluate(model, val, args.batch))
+            metrics = dict(step=step, loss=loss.item(), **evaluate(model, val, args.batch, paired))
             line = json.dumps(metrics, allow_nan=False)
             with (run / "metrics.jsonl").open("a", encoding="utf-8") as f:
                 print(line, file=f)
@@ -130,6 +159,7 @@ def main():
     mode.add_argument("--init", type=Path)
     p.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
     p.add_argument("--forever", action="store_true")
+    p.add_argument("--fields", action="store_true", help="Predict two space-separated fields independently")
     p.add_argument("--lr", type=float, default=0.002)
     for name, default in dict(steps=500, every=100, batch=32, threads=2, seed=42,
                               refine=1, side=8, width=64).items():
