@@ -36,16 +36,17 @@ def mission(index, layout="mixed", budget=11):
 def reliability(key, regime):
     if key == "release" or regime == "certain":
         return 1.
-    if regime not in ("normal", "reversed"):
+    if regime not in ("normal", "reversed", "grips_only", "doors_only"):
         raise ValueError("Unknown regime")
-    swapped = regime == "reversed"
     if key.startswith("grip"):
+        swapped = regime in ("reversed", "grips_only")
         if key == "grip/plain":
             return .90
         return .96 if (key == "grip/metal") == swapped else .35
     if key.endswith("empty"):
         return .96
     north = key.split("/")[1] in ("0-1", "1-2")
+    swapped = regime in ("reversed", "doors_only")
     return .94 if north == swapped else .48
 
 
