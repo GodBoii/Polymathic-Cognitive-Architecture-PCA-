@@ -46,6 +46,9 @@ class Reader(nn.Module):
         self.dropout = nn.Dropout(.2)
 
     def forward(self, x, q, steps=4, tolerance=None):
+        return self.inspect_passage(x, q, steps, tolerance)[0]
+
+    def inspect_passage(self, x, q, steps=4, tolerance=None):
         if not 1 <= steps <= 8:
             raise ValueError("Use between one and eight reads")
         mask = x[:, :, 0].eq(0)
@@ -70,7 +73,7 @@ class Reader(nn.Module):
                 if change.max() <= tolerance:
                     break
             state = self.update((weights @ values).flatten(1), state)
-        return history
+        return history, values, question
 
 
 def span(logits):
