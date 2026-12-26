@@ -17,7 +17,7 @@ from train.landing import transition, verify
 
 
 class Session:
-    def __init__(self,path=Path("train/runs/integrated/pca.pt"),device="cpu",strict=False):
+    def __init__(self,path=Path("train/runs/integrated/pca.pt"),device="cpu",strict=False,adaptive=False):
         state = torch.load(path,map_location="cpu",weights_only=True)
         if state["version"]!=1 or hashlib.sha256(state["database"]).hexdigest()!=state["evidence"]:
             raise ValueError("Wrong bundle version or corrupted evidence")
@@ -27,6 +27,7 @@ class Session:
             self.model.threshold.fill_(state["strict_threshold"])
         self.model.to(device).eval()
         self.device = device
+        self.adaptive = adaptive
         self.sp = spm.SentencePieceProcessor(model_proto=state["tokenizer"])
         self.memory = state["semantic"]
         self.db = sqlite3.connect(":memory:")
@@ -85,7 +86,7 @@ class Session:
             return Verdict("reader",source,context,None,0,"reader input too long")
         item = features(context,question)
         x,q = batch([item],self.device)
-        history,indices = self.model(x,q,torch.tensor([prompt],device=self.device))
+        history,indices = self.model(x,q,torch.tensor([prompt],device=self.device),adaptive=self.adaptive)
         winner,confidence = decision(history)
         score = confidence.item()
         if not score>=self.model.threshold.item():
