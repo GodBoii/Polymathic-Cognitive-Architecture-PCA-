@@ -27,6 +27,18 @@ def decode(row):
     return bytes(data).decode("utf-8", errors="replace")
 
 
+def describe_fields(model, sources, length=128):
+    if "text" in sources:
+        raise ValueError("Field prompts require media-only inputs")
+    first = next(iter(sources.values()))
+    parts = []
+    for index in ("0", "1"):
+        prompt = tokens(index).to(first.device).expand(len(first), -1)
+        ids = model.generate(dict(sources, text=prompt), ["text"], length)["text"]
+        parts.append([decode(row) for row in ids])
+    return [" ".join(row) for row in zip(*parts)]
+
+
 def digits(g, av=False):
     from sklearn.datasets import load_digits
 
