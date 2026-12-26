@@ -16,7 +16,10 @@ def observations(x):
 class Categories:
     """Masked spherical Gaussian mixture with a shared variance and uniform class prior."""
     def __init__(self, centers, variance):
-        self.centers = centers
+        self.centers = np.asarray(centers, dtype=float)
+        if (self.centers.ndim != 2 or min(self.centers.shape) < 1
+                or not np.isfinite(self.centers).all() or not 0 < variance < np.inf):
+            raise ValueError("Invalid category parameters")
         self.variance = variance
 
     def scores(self, tracks):
@@ -72,9 +75,13 @@ def partitions(k):
 
 
 def design(k, order, concepts=None):
+    if order not in (1, 2, 3):
+        raise ValueError("Choose interaction order one through three")
     groups = partitions(k)
     columns = [(role, group) for role in range(2) for group in groups]
     if concepts is not None:
+        if not set(concepts).issubset(columns):
+            raise ValueError("Unknown concept")
         columns = [col for col in columns if col in concepts]
     names = [f"object{role} in {group}" for role, group in columns]
     rows = []
@@ -132,10 +139,19 @@ class Belief:
         return int(gain.argmax())
 
     def observe(self, action, bits):
-        if not 0 <= action < 4 or len(bits) != 3 or not np.isin(bits, (0, 1)).all():
+        if (not isinstance(action, (int, np.integer)) or not 0 <= action < 4
+                or np.shape(bits) != (3,) or not np.isin(bits, (0, 1)).all()):
             raise ValueError("Invalid control or evidence")
         self.p = self.p*self.likelihood[:, action, int(np.dot(bits, [4, 2, 1]))]
         self.p /= self.p.sum()
 
     def decide(self, values):
         return int((self.p @ values).argmax())
+
+
+def pair_probabilities(model, scans):
+    """Keep both object identities uncertain until intervention evidence arrives."""
+    if scans.ndim != 4 or scans.shape[1] != 2:
+        raise ValueError("Expected pairs of tracked objects")
+    prior = model.infer(scans.reshape(-1, *scans.shape[2:])).reshape(len(scans), 2, -1)
+    return (prior[:, 0, :, None]*prior[:, 1, None, :]).reshape(len(scans), -1)
