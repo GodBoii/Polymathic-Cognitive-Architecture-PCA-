@@ -27,14 +27,27 @@ def decode(row):
     return bytes(data).decode("utf-8", errors="replace")
 
 
+def field_views(image):
+    """Color/shape prior for the controlled single-ink dataset."""
+    color = image.amax((2, 3), keepdim=True).expand_as(image)
+    shape = image.amax(1, keepdim=True).expand_as(image)
+    return color, shape
+
+
 def describe_fields(model, sources, length=128):
     if "text" in sources:
         raise ValueError("Field prompts require media-only inputs")
     first = next(iter(sources.values()))
     parts = []
-    for index in ("0", "1"):
+    if getattr(model, "color_shape", False):
+        if set(sources) != {"image"}:
+            raise ValueError("Color and shape views require a single image")
+        views = [{"image": v} for v in field_views(first)]
+    else:
+        views = [sources, sources]
+    for index, source in zip(("0", "1"), views):
         prompt = tokens(index).to(first.device).expand(len(first), -1)
-        ids = model.generate(dict(sources, text=prompt), ["text"], length)["text"]
+        ids = model.generate(dict(source, text=prompt), ["text"], length)["text"]
         parts.append([decode(row) for row in ids])
     return [" ".join(row) for row in zip(*parts)]
 
