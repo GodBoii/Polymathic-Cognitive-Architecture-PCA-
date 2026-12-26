@@ -1,5 +1,19 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Continual learning under changing rules
+
+PCA can keep separate memories of recurring grip and door conditions across deliveries. On three switching schedules it completed 700 of 1,080 missions versus 690 with discounted counts. Its forecasts were worse immediately after a switch and recovered faster once it saw new outcomes.
+
+[Results and reproduction](research/changing_rules.md) · [Trial records](research/changing_rules.jsonl) · [Progress](progress.md)
+
+Run the summary or use the local English checkpoints to carry experience between missions.
+
+```powershell
+python scripts/rule_summary.py
+python scripts/learned_delivery.py --mode replay --rule-memory train/runs/demo_rules.json --regime normal --draw 7
+python scripts/learned_delivery.py --mode replay --rule-memory train/runs/demo_rules.json --regime reversed --draw 8
+```
+
 ## Learning from practice
 
 PCA can learn which deliveries to attempt from simulator feedback without expert plans. With replay and novelty-based exploration it completed 448 of 576 trials. A hand-written rule completed 449. On fresh layouts a new network trained on saved experience completed 407 of 576, compared with one when rewards were shuffled.
