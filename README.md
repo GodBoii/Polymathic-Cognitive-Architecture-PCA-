@@ -1,5 +1,18 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Learning reusable object concepts
+
+PCA can infer recurring categories from noisy, partially hidden object tracks and learn how parcel and gate properties interact with controls. In a 12-seed replication with 24 target examples, transferring learned concepts raised delivery completions from 968 to 1,252 of 2,304. With 96 examples, training from scratch led by seven.
+
+[Methods, controls and reproduction](research/representations.md) · [Trial records](research/representations.jsonl) · [Progress](progress.md)
+
+Run a hidden-gate delivery or summarize the local experiments. No pretrained checkpoint is needed.
+
+```powershell
+python scripts/representation_demo.py --seed 42 --case 0
+python scripts/representation_summary.py
+```
+
 ## Discovering rules through experiments
 
 PCA can choose controlled trials, compare possible causes of pickup failures and spills, and use observed state changes to plan a delivery. When rules switched inside an experiment batch, checking for a change raised completions from 1,205 to 1,300 of 1,920. Random experiments with the same check completed 1,273.
