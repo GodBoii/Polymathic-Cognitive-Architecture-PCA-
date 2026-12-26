@@ -6,7 +6,7 @@ from pathlib import Path
 import torch
 from PIL import Image
 
-from data_pipeline.unified_pairs import decode, read_media, tokens
+from data_pipeline.unified_pairs import decode, describe_fields, read_media, tokens
 from model_core.config import ModelConfig
 from model_core.unified import Geometry, UnifiedPCA
 
@@ -16,6 +16,7 @@ def load(path):
     settings = state["settings"]
     model = UnifiedPCA(ModelConfig(**settings["config"]), Geometry(**settings["geometry"]))
     model.load_state_dict(state["model"])
+    model.caption_fields = settings.get("fields", False)
     return model.eval(), settings["modalities"]
 
 
@@ -64,7 +65,14 @@ def main():
     outputs = args.outputs or [k for k in trained if k not in sources]
     if not sources or not outputs or (set(sources) | set(outputs)) - set(trained):
         p.error(f"Supply sources and outputs covered by this run: {trained}")
-    export(model.generate(sources, outputs, length=128), args.out)
+    if model.caption_fields and "text" in outputs:
+        text = describe_fields(model, sources)[0]
+        args.out.mkdir(parents=True, exist_ok=True)
+        (args.out / "caption.txt").write_text(text, encoding="utf-8")
+        print(repr(text))
+        outputs = [key for key in outputs if key != "text"]
+    if outputs:
+        export(model.generate(sources, outputs, length=128), args.out)
 
 
 if __name__ == "__main__":
