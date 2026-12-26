@@ -11,14 +11,13 @@ from autonomous_delivery import (DeliveryWorld, GOALS, ROOMS, STORY, load_dynami
 from model_core.hierarchical_planner import Experience, location, satisfied
 from model_core.learned_planner import PolicyRunner, inspect_source
 from model_core.planning_policy import load_policy
+from model_core.self_practice import ProgressModel, attempt
 
 
 def run(args):
     root = args.root
-    model, skills, cutoff = load_policy(root/"learned_planning"/f"policy.{args.seed}.pt")
     dynamics = load_dynamics(root/"averaged"/f"model.{args.seed}.pt")
     reader = load_reader(root/"dynamic"/f"event.{args.seed}.pt")
-    policy = PolicyRunner(model, skills, dynamics, cutoff)
     task = parse_task(reader, dynamics, args.story, args.actor, args.goals, args.grips, args.budget)
     if args.map == "line":
         task = replace(task, doors=((0, 1), (1, 2), (2, 3)))
@@ -56,6 +55,23 @@ def run(args):
     if len(satisfied(task, state)) == len(task.goals):
         return dict(complete=True, actions=task.budget-left, observations=inspections,
                     reason="Goals already satisfied", total_simulations=0)
+    if args.mode in ("recent", "replay", "novelty"):
+        if not left:
+            return dict(complete=False, actions=task.budget, observations=inspections,
+                        reason="No turns left after inspection")
+        data = torch.load(root/"self_practice"/f"{args.mode}.{args.seed}.pt",
+                          map_location="cpu", weights_only=True)
+        model = ProgressModel()
+        model.load_state_dict(data["state"])
+        current = replace(task, initial=state, budget=left)
+        success, records, trace = attempt(current, env, data["skills"], model, memory=memory)
+        return dict(complete=success, mode=args.mode, observations=inspections,
+                    actions=task.budget-left+len(trace), total_simulations=0,
+                    realized_progress=[round(reward, 4) for _, reward in records],
+                    execution=[dict(action=v, target=ROOMS[i] if v == "walk" else task.names[i],
+                                    success=ok) for v, i, ok in trace])
+    model, skills, cutoff = load_policy(root/"learned_planning"/f"policy.{args.seed}.pt")
+    policy = PolicyRunner(model, skills, dynamics, cutoff)
     selected = args.mode
     routing = None
     if args.mode == "budget":
@@ -97,7 +113,8 @@ def main():
     parser.add_argument("--draw", type=int, default=7)
     parser.add_argument("--regime", choices=("normal", "reversed", "certain"), default="normal")
     parser.add_argument("--map", choices=("ring", "line", "star"), default="ring")
-    parser.add_argument("--mode", choices=("greedy", "budget", "value", "lookahead", "adaptive", "primitive", "no_value"),
+    parser.add_argument("--mode", choices=("greedy", "budget", "value", "lookahead", "adaptive",
+                                          "primitive", "no_value", "recent", "replay", "novelty"),
                         default="lookahead")
     parser.add_argument("--hide", help="Withhold an outer object's starting room from the planner")
     parser.add_argument("--inspection", choices=("belief", "nearest", "ratio"), default="belief")
