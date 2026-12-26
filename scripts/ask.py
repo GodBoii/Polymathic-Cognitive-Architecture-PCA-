@@ -24,8 +24,8 @@ def answer(question, context="", root=Path("train/runs"), language=None, model_o
     if (bundle is not None or strict) and (legacy or model_only):
         raise ValueError("Choose either integrated or legacy inference")
     if not legacy and not model_only:
-        from model_core.inference import Session
-        with Session(bundle or root/"integrated/pca.pt",strict=strict) as session:
+        from model_core.inference import Session, preferred_bundle
+        with Session(bundle or preferred_bundle(root),strict=strict) as session:
             return session.answer(question,context,language)
     if model_only:
         sp = spm.SentencePieceProcessor(model_file=str(root/"omni-data/pieces.model"))
