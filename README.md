@@ -1,5 +1,15 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Adaptive training with synchronized speech and video
+
+[Experiment, samples and runbook](research/adaptive.md) · [Measurements](research/adaptive_results.jsonl) · [Model](model_core/adaptive.py) · [Trainer](train/adaptive.py)
+
+The active trainer writes to `train/runs/adaptive`. It extends Omni with
+region refinement, shared image and video flow, instruction tuning and
+aligned audiovisual speech. At the first selected checkpoint it located
+449 of 3,709 objects. Combined inputs classified 238 of 320 words correctly.
+Audio alone performed better on this test. Generation remains experimental.
+
 ## Object, language, speech and video training
 
 [Timed experiment and runbook](research/omni.md) · [Results and samples](research/omni_results.jsonl) · [Model](model_core/omni.py) · [Trainer](train/omni.py)
@@ -9,7 +19,7 @@ four object queries, a frozen MobileNetV3 visual backbone, subword language
 training, spoken digits and four-frame action clips. At one hour it identified
 442 of 500 held-out recordings and localized 341 of 3,709 annotated objects.
 Generated images remain blurry and the predicted clips have little motion.
-The current run writes to `train/runs/omni`. The Studio run below is paused.
+The prior Omni and Studio runs are paused. Their checkpoints are retained.
 
 ## Visual grounding experiment
 
