@@ -55,8 +55,14 @@ def update(model, opt, stream, rng, settings):
     pending = []
     losses = []
     for _ in range(settings["accum"]):
-        indices = rng.sample(range(len(stream.train)), settings["batch"])
+        if stream.enrich:
+            from data_pipeline.grounding import choose_batch, supervision
+            indices = choose_batch(stream, settings["batch"], rng)
+        else:
+            indices = rng.sample(range(len(stream.train)), settings["batch"])
         batch = stream.batch(indices, device, rng=rng)
+        if stream.enrich:
+            batch += supervision(stream, indices, device)
         with torch.autocast(device, dtype=torch.bfloat16, enabled=settings["bf16"]):
             loss, _, memory = model(*batch)
         losses.append(loss.detach())
@@ -112,9 +118,13 @@ def train(args):
     if latest.exists() != args.resume:
         raise ValueError("Choose an unused run or --resume an existing one")
     state = torch.load(latest, map_location="cpu", weights_only=True) if args.resume else {}
+    if state.get("settings", {}).get("grounding"):
+        settings["grounding"] = 1
     if state.get("settings", settings) != settings:
         raise ValueError("Resume settings differ")
-    stream = ArtStream(args.inbox, state.get("history"))
+    if getattr(args, "grounded", False):
+        settings["grounding"] = 1
+    stream = ArtStream(args.inbox, state.get("history"), enrich=bool(settings.get("grounding")))
     stream.poll()
     if len(stream.train) < args.batch or len(stream.val) < 2:
         raise ValueError("Need one training batch and two held-out images")
@@ -171,6 +181,7 @@ def main():
     p.add_argument("--lr", type=float, default=0.0002)
     p.add_argument("--resume", action="store_true")
     p.add_argument("--forever", action="store_true")
+    p.add_argument("--grounded", action="store_true", help="Enable persistent image-description training on this run")
     args = p.parse_args()
     if (min(args.steps, args.every, args.accum) < 1 or not 2 <= args.batch <= 512
             or not 0 < args.lr < 1 or args.period < 0):
