@@ -1,10 +1,20 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Joint answer training
+
+[Failure analysis and commands](research/joint.md) · [Measurements](research/joint_results.jsonl) · [Joint model](model_core/joint.py)
+
+The question and integrated commands now prefer the local
+`train/runs/joint/selected.pt` checkpoint. On 1,413 passage questions it
+returned 513 exact answers among 1,268 responses. With `--strict` it
+returned 259 exact answers among 370 responses. Factual QA without
+a supplied passage is still unreliable.
+
 ## Integrated workspace
 
 [Architecture and usage](research/integrated.md) · [Measurements](research/integrated_results.jsonl) · [Session API](model_core/inference.py)
 
-The default question command uses the local 32.57M parameter bundle at
+The previous question model uses the local 32.57M parameter bundle at
 `train/runs/integrated/pca.pt`. The workspace selects and checks evidence
 before rendering. It can decline unsupported requests. Strict mode returned
 228 exact answers among 325 responses on 1,413 passage questions.
