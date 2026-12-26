@@ -17,6 +17,9 @@ class ArtStream:
         self.objects = set()
         self.train = []
         self.val = []
+        self.domains = {}
+        self.prose_indices = []
+        self.prose_seen = set()
         for name, digest in (history or {}).items():
             if name != (root / name).name:
                 raise ValueError("Invalid shard name")
@@ -33,20 +36,35 @@ class ArtStream:
         staged = []
         for pixels, raw in zip(images, rows):
             item = json.loads(str(raw))
-            if item["license"] != "CC0" or not str(item["id"]).strip():
-                raise ValueError("Missing ID or CC0 declaration")
+            domain = item.get("domain", "art")
+            required = {"art": "CC0", "photos": "CC0", "books": "PD-US",
+                        "science": "PD-US", "patents": "PD-US"}
+            if domain not in required or item["license"] != required[domain] or not str(item["id"]).strip():
+                raise ValueError("Invalid domain, source license or ID")
+            group = item.get("group")
+            if domain in ("books", "patents") and not group:
+                raise ValueError("Missing source group")
             caption = " ".join(item["caption"].split()).encode()[:94].decode(errors="ignore")
             prose = " ".join(item["prose"].split())
             if len(prose) < 4:
                 continue
             key = int.from_bytes(hashlib.sha256(pixels.tobytes()).digest()[:8], "big") >> 1
-            staged.append((str(item["id"]), key, torch.from_numpy(pixels.copy()), tokens(caption), prose))
-        for obj, key, image, caption, prose in staged:
+            held = key % 10 == 0
+            if domain == "books":
+                held = group == "35"
+            elif domain == "patents":
+                held = int(group) % 8 == 0
+            staged.append((str(item["id"]), key, torch.from_numpy(pixels.copy()), tokens(caption), prose, domain, held))
+        for obj, key, image, caption, prose, domain, held in staged:
             if key in self.seen or obj in self.objects:
                 continue
             self.seen.add(key)
             self.objects.add(obj)
-            target = self.val if key % 10 == 0 else self.train
+            self.domains[key] = domain
+            target = self.val if held else self.train
+            if not held and domain != "photos" and prose not in self.prose_seen:
+                self.prose_indices.append(len(target))
+                self.prose_seen.add(prose)
             target.append((image, caption, prose, key))
         self.history[path.name] = checksum
 
@@ -60,6 +78,10 @@ class ArtStream:
     def batch(self, indices, device, validation=False, rng=None):
         source = self.val if validation else self.train
         images, captions, prose, keys = zip(*(source[i] for i in indices))
+        # Draw language tasks independently of image captions. Repeated catalogue
+        # entries receive one vote, and tag lists never become language targets.
+        if not validation and self.prose_indices and "books" in self.domains.values():
+            prose = [source[i][2] for i in rng.choices(self.prose_indices, k=len(images))]
         before, after = [], []
         for string in prose:
             cut = len(string) // 2 if validation else rng.randrange(1, len(string))
