@@ -1,0 +1,53 @@
+"""Answer from a supplied passage, indexed evidence, or an explicit model-only trial."""
+import argparse
+import json
+from pathlib import Path
+
+import sentencepiece as spm
+import torch
+
+from data_pipeline.evidence import retrieve
+from model_core.reader import Reader, extract
+from model_core.recall import Recall
+
+
+def restore(model, path):
+    model.load_state_dict(torch.load(path, map_location="cpu", weights_only=True))
+    return model.eval()
+
+
+def answer(question, context="", root=Path("train/runs"), language=None, model_only=False):
+    if not question.strip() or (model_only and (context or language)):
+        raise ValueError("Supply a question and choose either evidence or model-only mode")
+    folder = root/"recovery"
+    if model_only:
+        sp = spm.SentencePieceProcessor(model_file=str(root/"omni-data/pieces.model"))
+        prompt = sp.encode("Question: "+question+"\nAnswer:", add_bos=True)
+        if len(prompt)>256:
+            raise ValueError("Question exceeds 256 pieces")
+        model = restore(Recall(), folder/"recall.pt")
+        ids, reads = model.generate(torch.tensor([prompt]), tolerance=.01)
+        return dict(answer=sp.decode(ids), method="unverified generation", reads=reads)
+    evidence = (dict(context=context, source="user", method="provided passage") if context else
+                retrieve(folder/"evidence.sqlite", question, language))
+    if evidence is None:
+        return dict(answer=None, method="insufficient evidence")
+    if "context" in evidence:
+        if language:
+            raise ValueError("Language selection requires a stored multilingual fact")
+        model = restore(Reader(), folder/"reader.pt")
+        text, reads = extract(model, evidence["context"], question)
+        evidence.update(answer=text, reads=reads)
+    return evidence
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("question")
+    parser.add_argument("--context", default="")
+    parser.add_argument("--language")
+    parser.add_argument("--model-only", action="store_true")
+    args = parser.parse_args()
+    torch.set_num_threads(2)
+    print(json.dumps(answer(args.question, args.context, language=args.language,
+                            model_only=args.model_only), ensure_ascii=True))
