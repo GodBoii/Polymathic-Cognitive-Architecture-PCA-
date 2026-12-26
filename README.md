@@ -1,5 +1,15 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Visual grounding experiment
+
+[Paired comparison and runbook](research/grounding.md) · [Per-domain measurements and raw text](research/grounding_results.jsonl)
+
+The live trainer learns short captions and longer descriptions from image
+records with source context and measured appearance. It also compares the
+correct image with a competing image in the same category. Results are mixed.
+At update 2,600 this improved paired preferences by 13 out of 519 over a
+parallel control, while both selected the exact caption just 22 times.
+
 ## Continuous training on the RTX 3050
 
 [Studio training guide, stop and resume commands, and results](research/rtx3050.md)
