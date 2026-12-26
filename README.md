@@ -1,5 +1,14 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Evidence reading and workspace experiments
+
+[Failure analysis and commands](research/recovery.md) · [Measurements](research/recovery_results.jsonl) · [Ask a question](scripts/ask.py)
+
+The continual run stopped at update 53,919. A separate reader trained with
+span rewards matched 510 of 1,413 held-out answers with a supplied passage.
+Without passages the experimental decoder matched 37 of 8,802 multilingual
+answers. Retrieval has separate provenance and scoring.
+
 ## Continual training with multilingual questions and primitive 3D scenes
 
 [Data, limitations and runbook](research/continual.md) · [Model](model_core/continual.py) · [Trainer](train/continual.py)
@@ -7,8 +16,8 @@
 The 29.7M parameter experiment adds 187,070 training questions, prompt
 memory, a timed curriculum and a reward for 3D occupancy overlap. The
 145-update pipeline trial matched 2 of 216 development answers exactly
-with or without prompt memory. This is an early diagnostic. Results for
-the ten-hour experiment are pending. Logs and weights stay local in
+with or without prompt memory. This was an early diagnostic.
+Logs and weights stay local in
 `train/runs/continual`.
 
 ## Adaptive training with synchronized speech and video
