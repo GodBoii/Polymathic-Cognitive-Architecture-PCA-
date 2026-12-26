@@ -10,7 +10,11 @@ from data_pipeline.unified_pairs import tokens
 
 
 class ArtStream:
-    def __init__(self, root, history=None):
+    def __init__(self, root, history=None, enrich=False):
+        self.enrich = enrich
+        self.by_domain = {}
+        self.records = {}
+        self.details = {}
         self.root = root
         self.history = {}
         self.seen = set()
@@ -54,14 +58,22 @@ class ArtStream:
                 held = group == "35"
             elif domain == "patents":
                 held = int(group) % 8 == 0
-            staged.append((str(item["id"]), key, torch.from_numpy(pixels.copy()), tokens(caption), prose, domain, held))
-        for obj, key, image, caption, prose, domain, held in staged:
+            staged.append((item, key, torch.from_numpy(pixels.copy()), tokens(caption), prose, domain, held))
+        for item, key, image, caption, prose, domain, held in staged:
+            obj = str(item["id"])
             if key in self.seen or obj in self.objects:
                 continue
             self.seen.add(key)
             self.objects.add(obj)
             self.domains[key] = domain
             target = self.val if held else self.train
+            if self.enrich:
+                from data_pipeline.grounding import describe, detail_text
+                record = describe(image.numpy(), item)
+                self.records[key] = record
+                self.details[key] = tokens(detail_text(record), limit=226)
+                if not held:
+                    self.by_domain.setdefault(domain, []).append(len(target))
             if not held and domain != "photos" and prose not in self.prose_seen:
                 self.prose_indices.append(len(target))
                 self.prose_seen.add(prose)
