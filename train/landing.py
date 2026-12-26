@@ -76,8 +76,10 @@ def score(model, states, mode):
             action = (reward+.97*(~done)*model(next_s)[1]).argmax(-1)
         elif mode=="random":
             action = torch.randint(5,(len(states),))
-        else:
+        elif mode=="policy":
             action = model(states)[0].argmax(-1)
+        else:
+            raise ValueError(mode)
         new, _, done = transition(states, action)
         states = torch.where(active[:,None], new, states)
         active &= ~done
