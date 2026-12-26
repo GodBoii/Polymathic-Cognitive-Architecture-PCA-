@@ -1,5 +1,6 @@
 """Bayesian structure learning for binary interventions and independent binary outcomes."""
 from itertools import combinations
+from copy import deepcopy
 
 import numpy as np
 
@@ -153,3 +154,30 @@ class Discovery:
             raise ValueError("Consolidate the latest observations first")
         models = [bank[i] for bank, i in zip(self.banks, self.current)]
         return np.column_stack([normalized(m.scores) @ m.predictions()[0] for m in models])
+
+    def log_evidence(self):
+        """Marginal log likelihood since the last review, summed over outputs."""
+        return sum(float(np.logaddexp.reduce(scores)) for scores in self.weights)
+
+
+def review_switch(start, fitted, trials, stride=4):
+    """Test one shared change point against an uninterrupted batch, without future labels."""
+    if start.samples or len(trials) != fitted.samples or stride < 1:
+        raise ValueError("Expected an initial snapshot and its full batch")
+    cuts = range(stride, len(trials)-stride+1, stride)
+    best = fitted.log_evidence()
+    winner, boundary = fitted, None
+    prefix = deepcopy(start)
+    for cut in cuts:
+        for index, bits in trials[cut-stride:cut]:
+            prefix.observe(index, bits)
+        # Prior odds of any split are 1:4, divided equally across candidate cuts.
+        score = prefix.log_evidence() - np.log(4*len(cuts))
+        suffix = deepcopy(prefix)
+        suffix.consolidate()
+        for index, bits in trials[cut:]:
+            suffix.observe(index, bits)
+        score += suffix.log_evidence()
+        if score > best:
+            best, winner, boundary = score, suffix, cut
+    return winner, boundary
