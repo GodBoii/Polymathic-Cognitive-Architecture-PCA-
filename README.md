@@ -1,5 +1,25 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Unified multimodal training
+
+One small shared model now reads and generates UTF-8 text, RGB images,
+short waveforms and animated frames. The first experiments use handwritten
+digits, artificial pulses and moving digit clips. Across three seeds the
+image reader averaged 88.15% exact digit captions. Unseen color and digit
+combinations exposed a failure that required task-specific preprocessing.
+
+[Architecture and training guide](research/unified.md) · [Component audit](research/unified_audit.md) · [Measurements](research/unified_results.jsonl)
+
+```powershell
+python -m pip install -r requirements.txt
+python -m train.unified --run train/runs/my_digits --steps 1000
+python -m scripts.unified_generate train/runs/my_digits/latest.pt --text 7 --out train/runs/my_sample
+python -m train.unified --run train/runs/my_digits --resume --steps 100
+```
+
+Use `--resume --forever` for continuous training on the same corpus.
+The research experiments below remain separate from this model.
+
 ## Learning reusable object concepts
 
 PCA can infer recurring categories from noisy, partially hidden object tracks and learn how parcel and gate properties interact with controls. In a 12-seed replication with 24 target examples, transferring learned concepts raised delivery completions from 968 to 1,252 of 2,304. With 96 examples, training from scratch led by seven.
