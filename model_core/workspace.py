@@ -100,9 +100,9 @@ class IntegratedPCA(nn.Module):
         return self.workspace(*inputs,rounds=rounds,adaptive=adaptive),indices
 
 
-def decision(history):
+def decision(history,power=1.):
     logits,check,related = history[-1]
     row = torch.arange(len(logits), device=logits.device)
     winner = logits.argmax(1)
-    confidence = check[row,winner].sigmoid()*related.sigmoid()
+    confidence = check[row,winner].sigmoid().pow(power)*related.sigmoid()
     return winner,confidence
