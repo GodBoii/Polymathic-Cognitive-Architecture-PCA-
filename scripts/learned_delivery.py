@@ -12,9 +12,26 @@ from model_core.hierarchical_planner import Experience, location, satisfied
 from model_core.learned_planner import PolicyRunner, inspect_source
 from model_core.planning_policy import load_policy
 from model_core.self_practice import ProgressModel, attempt
+from model_core.rule_memory import RuleMemory
 
 
 def run(args):
+    path = args.rule_memory
+    if path is None:
+        return deliver(args, Experience())
+    if args.mode not in ("recent", "replay", "novelty"):
+        raise ValueError("Use --rule-memory with recent, replay or novelty")
+    memory = RuleMemory.load(path) if path.exists() else RuleMemory()
+    result = deliver(args, memory)
+    memory.finish_mission()
+    memory.save(path)
+    result["rule_memory"] = dict(episodes=memory.episodes, next_rates={
+        k: round(memory.rate(k), 4) for k in ("grip/cloth", "grip/metal",
+                                              "door/0-1/loaded", "door/0-3/loaded")})
+    return result
+
+
+def deliver(args, memory):
     root = args.root
     dynamics = load_dynamics(root/"averaged"/f"model.{args.seed}.pt")
     reader = load_reader(root/"dynamic"/f"event.{args.seed}.pt")
@@ -24,7 +41,7 @@ def run(args):
     if args.map == "star":
         task = replace(task, doors=((0, 1), (0, 2), (0, 3)))
     inspections = []
-    memory, state, left = Experience(), task.initial, task.budget
+    state, left = task.initial, task.budget
     if args.hide:
         if args.hide not in task.names or args.hide == args.actor:
             raise ValueError("Choose a known outer container")
@@ -44,7 +61,7 @@ def run(args):
             return room == actual
 
         env = DeliveryWorld(task, args.draw, args.regime)
-        state, left, memory = inspect_source(task, env, prior, sensor, args.inspection)
+        state, left, memory = inspect_source(task, env, prior, sensor, args.inspection, memory)
         if state is None:
             return dict(complete=False, reason="source not found", observations=inspections,
                         actions=task.budget-left)
@@ -111,7 +128,9 @@ def main():
     parser.add_argument("--grips", type=json.loads)
     parser.add_argument("--budget", type=int, default=14)
     parser.add_argument("--draw", type=int, default=7)
-    parser.add_argument("--regime", choices=("normal", "reversed", "certain"), default="normal")
+    parser.add_argument("--regime", choices=("normal", "reversed", "certain", "grips_only",
+                                            "doors_only"), default="normal")
+    parser.add_argument("--rule-memory", type=Path, help="Persist practice-mode rule estimates across missions")
     parser.add_argument("--map", choices=("ring", "line", "star"), default="ring")
     parser.add_argument("--mode", choices=("greedy", "budget", "value", "lookahead", "adaptive",
                                           "primitive", "no_value", "recent", "replay", "novelty"),
