@@ -23,9 +23,10 @@ def predict(path, text, context, output, tokenizer, seed):
         raise ValueError("Use a nonempty question with up to 192 prompt tokens")
     output.mkdir(parents=True, exist_ok=True)
     seq = torch.tensor([sp.encode(prompt, add_bos=True)])
+    memory = model.question_memory(seq) if meta.get("continual") else None
     response = []
     for _ in range(64):
-        token = model.piece_logits(seq)[:, -1].argmax(1)
+        token = model.piece_logits(seq, memory)[:, -1].argmax(1)
         if token.item() == 2:
             break
         response.append(token.item())
@@ -35,6 +36,15 @@ def predict(path, text, context, output, tokenizer, seed):
                   continuation=language_sample(model, sp, text))
     if len(text.encode()) <= 238:
         tokens = ids([text])
+        if meta.get("continual"):
+            from data_pipeline.spatial import caption, voxels
+            heads = model.construct(tokens).split((3, 2, 7, 7, 7), -1)
+            scene = torch.stack([h.argmax(1) for h in heads], 1)
+            result["primitive"] = caption(scene[0].tolist())
+            points = voxels(scene)[0].nonzero().tolist()
+            (output/"primitive.obj").write_text(
+                "".join(f"v {x} {y} {z}\n" for x,y,z in points) +
+                "".join(f"p {i+1}\n" for i in range(len(points))), encoding="ascii")
         torch.manual_seed(seed)
         picture(model.synthesize(tokens)[0]).save(output/"image.png")
         torch.manual_seed(seed)
