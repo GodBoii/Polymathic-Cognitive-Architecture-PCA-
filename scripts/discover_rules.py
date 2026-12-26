@@ -22,7 +22,7 @@ SCHEDULES = {
 }
 SWITCHES = {"offset": (0, 13, 0, 21, 0, 8, 0, 17, 0, 24),
             "irregular": (0, 0, 19, 6, 0, 26, 11, 0, 15, 22)}
-MODES = ("active", "random", "passive", "pool", "replace", "split")
+MODES = ("active", "random", "passive", "pool", "replace", "split", "random_split")
 TEST = np.array([4*h+k for h in HELD for k in range(4)])
 DESIGN = Designs(INPUTS, SETTINGS)
 BATCH = 32
@@ -62,6 +62,9 @@ def assess(predicted, env, draws, dynamics):
 
 
 def stream(seed, schedule, mode):
+    if mode not in MODES:
+        raise ValueError("Unknown discovery method")
+    check_split = mode in ("split", "random_split")
     rng = np.random.default_rng(seed)
     noise = np.random.default_rng(seed+1000)
     strategy = mode if mode in ("pool", "replace") else "archive"
@@ -70,13 +73,13 @@ def stream(seed, schedule, mode):
     for block, code in enumerate(SCHEDULES[schedule]):
         env = tuple(map(int, code))
         switch = SWITCHES[schedule][block] if schedule in SWITCHES else 0
-        if mode == "split":
+        if check_split:
             start = deepcopy(agent)
         trials = []
         for step, uniforms in enumerate(noise.random((BATCH, 3))):
             previous = SCHEDULES[schedule][block-1]
             actual = truth(tuple(map(int, previous)) if step < switch else env)
-            if mode in ("random", "passive"):
+            if mode in ("random", "random_split", "passive"):
                 index = int(rng.choice(PASSIVE if mode == "passive" else TRAIN))
             else:
                 index = agent.choose(TRAIN, rng)
@@ -85,7 +88,7 @@ def stream(seed, schedule, mode):
             dynamics.observe(bits, transitions(tuple(bits)))
             trials.append([index, *bits])
         boundary = None
-        if mode == "split":
+        if check_split:
             agent, boundary = review_switch(start, agent, [(i, bits) for i, *bits in trials])
         report = agent.consolidate()
         draws = noise.random((len(HELD), 4, 5, 3))
