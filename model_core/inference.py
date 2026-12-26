@@ -20,6 +20,11 @@ from scripts.semantic_memory import rank, terms, vector
 from train.landing import transition, verify
 
 
+def preferred_bundle(root=Path("train/runs")):
+    joint = root/"joint/selected.pt"
+    return joint if joint.is_file() else root/"integrated/pca.pt"
+
+
 class Session:
     def __init__(self,path=Path("train/runs/integrated/pca.pt"),device="cpu",strict=False,adaptive=False):
         state = torch.load(path,map_location="cpu",weights_only=True)
@@ -28,6 +33,12 @@ class Session:
         joint = state["version"]==2
         self.model = (JointPCA if joint else IntegratedPCA)(**state["config"])
         self.model.load_state_dict(state["model"])
+        self.retrieval_threshold = state.get("strict_threshold") if joint else None
+        self.power = 1.
+        if joint and "selection" in state:
+            alpha,beta,power,_ = state["selection"]
+            self.model.fusion = (alpha,beta)
+            self.power = 1. if strict else power
         self.reference = Reference(state["reference"]) if joint else None
         if joint:
             self.model.matcher = MediaMatch(state["config"]["width"])
@@ -100,9 +111,12 @@ class Session:
         item = features(context,question)
         x,q = batch([item],self.device)
         history,indices = self.model(x,q,torch.tensor([prompt],device=self.device),adaptive=self.adaptive)
-        winner,confidence = decision(history)
+        # Retrieval can miss the topic entirely even with matching keywords.
+        retrieved = source!="user" and self.retrieval_threshold is not None
+        winner,confidence = decision(history,1. if retrieved else self.power)
         score = confidence.item()
-        if not score>=self.model.threshold.item():
+        threshold = self.retrieval_threshold if retrieved else self.model.threshold.item()
+        if not score>=threshold:
             return Verdict("reader",source,context,None,len(history),"insufficient support",score)
         a,b = indices[0,winner.item()].tolist()
         parts = item[2]
