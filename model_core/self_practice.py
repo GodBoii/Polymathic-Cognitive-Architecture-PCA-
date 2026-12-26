@@ -57,10 +57,11 @@ class Replay:
 
 
 @torch.no_grad()
-def attempt(task, world, skills, model, *, rng=None, visits=None, epsilon=0., heuristic=False):
+def attempt(task, world, skills, model, *, rng=None, visits=None, epsilon=0., heuristic=False,
+            memory=None):
     """Commit to a grounded option, counting failed retries against its realized return."""
     state, left = task.initial, task.budget
-    memory = Experience()
+    memory = Experience() if memory is None else memory
     records, trace = [], []
     done = len(satisfied(task, state))
     while left and done < len(task.goals):
