@@ -4,7 +4,6 @@ import json
 from pathlib import Path
 
 import torch
-from torch.nn import functional as F
 
 from data_pipeline.adaptive import Expanded
 from data_pipeline.omni_fetch import checksum
@@ -19,12 +18,26 @@ def evaluate(path, root, destination, device):
         folder = root if name.startswith("scenes-") or name in meta["hashes"] else root.parent/"next-data"
         if checksum(folder/name) != digest:
             raise ValueError(name)
-    corpus = Expanded(root, meta["history"])
+    if meta.get("continual"):
+        from data_pipeline.continual import Curriculum
+        if checksum(root.parent/"knowledge/examples.npz") != meta["knowledge"]:
+            raise ValueError("Knowledge corpus changed")
+        corpus = Curriculum(root, meta["history"])
+    else:
+        corpus = Expanded(root, meta["history"])
     result = dict(step=step, seconds=seconds, parent=meta["parent"], score=meta["best_score"])
     for task in (speech, video, language, scenes, legacy):
         result[task.__name__] = task(model, corpus, device)
         print(task.__name__, json.dumps(result[task.__name__])[:190], flush=True)
-    for kind in ("av", "instruction", "scene"):
+    if meta.get("continual"):
+        from data_pipeline.spatial import spatial_batch, voxels
+        from model_core.continual import overlap
+        text, scene, truth = spatial_batch(corpus.spatial[2], device)
+        heads = model.construct(text).split((3, 2, 7, 7, 7), -1)
+        predicted = torch.stack([h.argmax(1) for h in heads], 1)
+        result["spatial"] = dict(n=len(text), exact=predicted.eq(scene).all(1).float().mean().item(),
+                                 iou=overlap(voxels(predicted), truth).mean().item())
+    for kind in corpus.extended:
         ix = corpus.extended[kind][2]
         scores = dict(n=len(ix))
         for start in range(0, len(ix), 8):
@@ -43,10 +56,9 @@ def evaluate(path, root, destination, device):
                 sync = [model.synchrony(torch.cat((a.mean(1),x.mean(1)),1)).flatten() for x in (v, wrong)]
                 scores["sync_wins"] = scores.get("sync_wins",0) + int((sync[0]>sync[1]).sum())
                 scores["sync_hits"] = scores.get("sync_hits",0) + int((sync[0]>0).sum()+(sync[1]<=0).sum())
-            elif kind == "instruction":
-                ids, targets = batch
-                logits = model.piece_logits(ids[:, :-1])
-                cost = F.cross_entropy(logits.transpose(1, 2), targets, ignore_index=-100, reduction="sum")
+            elif kind in ("instruction", "reading", "multilingual"):
+                _, targets = batch
+                cost = model.task(kind, batch)["answer"] * targets.ne(-100).sum()
                 scores["cost"] = scores.get("cost", 0) + cost.item()
                 scores["tokens"] = scores.get("tokens", 0) + int(targets.ne(-100).sum())
             else:
@@ -54,7 +66,7 @@ def evaluate(path, root, destination, device):
                 _, logits, boxes, _, _ = model.detect(images)
                 for key, value in detection_counts(logits, boxes, target).items():
                     scores[key] = scores.get(key, 0) + value
-        if kind == "instruction":
+        if kind in ("instruction", "reading", "multilingual"):
             scores["nats"] = scores["cost"] / scores["tokens"]
         result[kind] = scores
         print(kind, scores, flush=True)
