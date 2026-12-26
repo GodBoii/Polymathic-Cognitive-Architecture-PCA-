@@ -48,9 +48,9 @@ def training(seed, target, size):
     return x, actions, y
 
 
-def testing(seed, target, size):
-    rng = np.random.default_rng(seed + (4000 if target else 3000))
-    ids = rng.choice(HELD, size)
+def testing(seed, target, size, independent=False):
+    rng = np.random.default_rng(seed + (6000 if independent else 4000 if target else 3000))
+    ids = rng.integers(16, size=size) if independent else rng.choice(HELD, size)
     x = scans(rng, PAIRS[ids], signatures(seed), target)
     x[::2, 1] = np.nan
     return x, ids, rng.random((size, 3, 3)), rng.random((size, 5, 3))
