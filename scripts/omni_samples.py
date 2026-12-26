@@ -23,8 +23,12 @@ def ids(strings):
 
 
 def speech_signal(model, texts, iterations=32):
+    return invert_spectrum(model, model.sound_spectrum(ids(texts)), iterations)
+
+
+def invert_spectrum(model, spectrum, iterations=32):
     # Deterministic Griffin-Lim phase reconstruction from predicted log magnitudes.
-    mag = model.sound_spectrum(ids(texts)).clamp(max=5).expm1()
+    mag = spectrum.clamp(max=5).expm1()
     phase = torch.rand(mag.shape, generator=torch.Generator().manual_seed(42)) * 6.283185307
     spec = torch.polar(mag, phase)
     for _ in range(iterations):
