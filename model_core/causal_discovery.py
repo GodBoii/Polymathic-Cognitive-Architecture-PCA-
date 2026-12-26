@@ -1,6 +1,6 @@
 """Bayesian structure learning for binary interventions and independent binary outcomes."""
-from itertools import combinations
 from copy import deepcopy
+from itertools import combinations
 
 import numpy as np
 
@@ -16,9 +16,11 @@ def entropy(p):
 
 class Designs:
     """Enumerate sparse parent sets and the assignment cell for every experiment."""
-    def __init__(self, names, settings, max_parents=2):
+    def __init__(self, names, settings, max_parents=None):
         self.names = tuple(names)
-        if (not self.names or len(set(names)) != len(names)
+        if max_parents is None:
+            max_parents = min(2, len(self.names))
+        if (not self.names or len(set(self.names)) != len(self.names) or type(max_parents) is not int
                 or not 0 <= max_parents <= len(names)):
             raise ValueError("Use distinct inputs and a valid parent limit")
         x = np.asarray(settings)
@@ -63,7 +65,8 @@ class Mechanism:
 class Discovery:
     """Compare archived, current and fresh explanations using sequential evidence."""
     def __init__(self, designs, outputs, strategy="archive"):
-        if strategy not in ("archive", "replace", "pool") or not outputs:
+        if (strategy not in ("archive", "replace", "pool") or not outputs
+                or len(set(outputs)) != len(outputs)):
             raise ValueError("Unknown strategy or empty output set")
         self.d = designs
         self.outputs = tuple(outputs)
