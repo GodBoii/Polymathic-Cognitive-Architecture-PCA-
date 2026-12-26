@@ -49,7 +49,7 @@ class Deliberation(nn.Module):
         self.related = nn.Linear(128,1)
         self.binding = nn.Linear(128,128,bias=False)
 
-    def forward(self,features,valid,question,recall,latent,rounds=3):
+    def forward(self,features,valid,question,recall,latent,rounds=3,adaptive=False):
         if not 1 <= rounds <= 6:
             raise ValueError("Expected one to six workspace rounds")
         state = self.seed(torch.cat((question,recall,self.pca(latent)),-1))
@@ -64,6 +64,13 @@ class Deliberation(nn.Module):
             check = self.check(torch.cat((features,state[:,None].expand_as(keys)),2)).squeeze(-1)
             alignment = (self.binding(chosen)*query).sum(1)/8
             history.append((logits,check,self.related(state).squeeze(-1)+alignment))
+            if adaptive and len(history)==2:
+                first,previous = decision(history[:1])
+                second,current = decision(history)
+                stable = (first==second) & ((current-previous).abs()<.02)
+                decisive = (current>.90) | (current<.01)
+                if (stable & decisive).all():
+                    break
         return history
 
 
@@ -85,9 +92,9 @@ class IntegratedPCA(nn.Module):
         latent = (self.core.question_memory(prompt)-self.core.latent_seed).mean(1)
         return (features,valid,question,recall,latent),indices
 
-    def forward(self,x,q,prompt,rounds=3):
+    def forward(self,x,q,prompt,rounds=3,adaptive=False):
         inputs,indices = self.inspect(x,q,prompt)
-        return self.workspace(*inputs,rounds=rounds),indices
+        return self.workspace(*inputs,rounds=rounds,adaptive=adaptive),indices
 
 
 def decision(history):
