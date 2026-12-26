@@ -1,10 +1,21 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Continual training with multilingual questions and primitive 3D scenes
+
+[Data, limitations and runbook](research/continual.md) · [Model](model_core/continual.py) · [Trainer](train/continual.py)
+
+The 29.7M parameter experiment adds 187,070 training questions, prompt
+memory, a timed curriculum and a reward for 3D occupancy overlap. The
+145-update pipeline trial matched 2 of 216 development answers exactly
+with or without prompt memory. This is an early diagnostic. Results for
+the ten-hour experiment are pending. Logs and weights stay local in
+`train/runs/continual`.
+
 ## Adaptive training with synchronized speech and video
 
 [Experiment, samples and runbook](research/adaptive.md) · [Measurements](research/adaptive_results.jsonl) · [Model](model_core/adaptive.py) · [Trainer](train/adaptive.py)
 
-The active trainer writes to `train/runs/adaptive`. It extends Omni with
+The prior trainer writes to `train/runs/adaptive`. It extends Omni with
 region refinement, shared image and video flow, instruction tuning and
 aligned audiovisual speech. At the first selected checkpoint it located
 449 of 3,709 objects. Combined inputs classified 238 of 320 words correctly.
