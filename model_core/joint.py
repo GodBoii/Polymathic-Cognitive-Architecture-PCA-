@@ -33,6 +33,7 @@ class JointPCA(IntegratedPCA):
     def __init__(self,width,layers):
         super().__init__(width,layers)
         self.energy = SpanEnergy()
+        self.fusion = (.35,.2)
 
     def analyze(self,x,q,prompt,rounds=3,adaptive=False):
         history,values,question = self.reader.inspect_passage(x,q)
@@ -42,7 +43,8 @@ class JointPCA(IntegratedPCA):
         latent = (self.core.question_memory(prompt)-self.core.latent_seed).mean(1)
         trace = self.workspace(features,valid,question,recall,latent,rounds=rounds,adaptive=adaptive)
         # The verifier used to decide only whether to emit the top-ranked answer.
-        fused = [(.35*rank + .65*best + .2*F.logsigmoid(check),check,related)
+        alpha,beta = self.fusion
+        fused = [(alpha*rank + (1-alpha)*best + beta*F.logsigmoid(check),check,related)
                  for rank,check,related in trace]
         return fused,pairs,dense,valid
 
