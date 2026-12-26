@@ -1,0 +1,132 @@
+"""Learn concepts on one delivery bench and evaluate their reuse on a second bench."""
+import argparse
+import json
+from pathlib import Path
+import sys
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from model_core.abstractions import Belief, Categories, fit_rules
+from model_core.consequences import Consequences
+from scripts.intervention_world import completion, transitions
+from scripts.latent_world import PAIRS, execute, laws, signatures, testing, training
+
+SEEDS = range(42, 48)
+N = 192
+SOURCE = ("full", "two_inputs", "lookup", "single_view", "no_probe", "random_probe", "informed")
+TARGET = SOURCE + ("frozen", "refit", "fresh", "shuffled")
+
+
+def infer(model, x):
+    return model.infer(x.reshape(-1, *x.shape[2:])).reshape(len(x), 2, -1)
+
+
+def lookup(k, pairs, actions, outcomes):
+    counts = np.ones((k*k, 4, 3, 2))
+    for (i, j), act, bits in zip(pairs, actions, outcomes):
+        counts[i*k+j, act, np.arange(3), bits] += 1
+    return counts[..., 1]/counts.sum(axis=-1)
+
+
+def planner(outcomes):
+    dynamics = Consequences(3, 4)
+    for bits in np.unique(outcomes, axis=0):
+        dynamics.observe(bits, transitions(tuple(bits)))
+    return dynamics
+
+
+def evaluate(seed, target, mode, model, rates, dynamics, cases):
+    x, ids, noise, draws = cases
+    k = len(model.centers)
+    if mode == "single_view":
+        x = x[:, :, :1]
+    prior = infer(model, x)
+    pair_prior = (prior[:, 0, :, None]*prior[:, 1, None, :]).reshape(N, k*k)
+    values = dynamics.values(rates.reshape(-1, 3), 5, 3)[:, 0].reshape(-1, 4)
+    # Only the evaluator uses the true channel prototypes and the physical laws.
+    mapping = np.linalg.norm(model.centers[:, None]-signatures(seed), axis=2).argmin(axis=1)
+    gate_ids = np.tile(mapping, k)
+    truth = laws(target)
+    scores = completion(truth)
+    rng = np.random.default_rng(seed+5000)
+    rows = []
+    for i, actual in enumerate(ids):
+        belief = Belief(rates, pair_prior[i])
+        history = []
+        if mode not in ("no_probe", "informed"):
+            for u in noise[i]:
+                action = int(rng.integers(4)) if mode == "random_probe" else belief.experiment()
+                bits = (u < truth[actual, action]).astype(int)
+                belief.observe(action, bits)
+                history.append([action, *bits.tolist()])
+        predicted = np.einsum("i,ijk->jk", belief.p, rates)
+        choice = belief.decide(values)
+        if mode == "informed":
+            choice = int(scores[actual].argmax())
+            predicted = truth[actual]
+        done = execute(truth[actual, choice], draws[i])
+        regret = scores[actual].max()-scores[actual, choice]
+        contrast = lambda p: np.stack([p[2:]-p[:2], p[1::2]-p[::2]])
+        effect = np.abs(contrast(predicted)-contrast(truth[actual])).mean()
+        gate_mass = belief.p[gate_ids == PAIRS[actual, 1]].sum()
+        relation = predicted[2, 1] > predicted[0, 1]
+        correct = relation == (truth[actual, 2, 1] > truth[actual, 0, 1])
+        rows.append([int(actual), choice, int(done), round(float(regret), 6),
+                     round(float(effect), 6), int(correct),
+                     None if mode == "informed" else round(float(gate_mass), 6), history])
+    return rows
+
+
+def run(seed):
+    source = training(seed, False, 768)
+    model = Categories.fit(source[0][:160].reshape(-1, 4, 16), seed)
+    k = len(model.centers)
+    source_ids = infer(model, source[0]).argmax(-1)
+    original, concepts, rules = fit_rules(k, source_ids, *source[1:])
+    for target in (False, True):
+        x, actions, y = training(seed, True, 96) if target else source
+        cases = testing(seed, target, N)
+        ids = infer(model, x).argmax(-1)
+        full = fit_rules(k, ids, actions, y, concepts=concepts) if target else (original, concepts, rules)
+        dynamics = planner(y)
+        for mode in TARGET if target else SOURCE:
+            encoder = model
+            rates, _, explanation = full
+            if mode == "two_inputs":
+                rates, _, explanation = fit_rules(k, ids, actions, y, order=2,
+                                                  concepts=concepts if target else None)
+            elif mode == "lookup":
+                rates, explanation = lookup(k, ids, actions, y), []
+            elif mode == "frozen":
+                rates, explanation = original, rules
+            elif mode == "refit":
+                rates, _, explanation = fit_rules(k, ids, actions, y)
+            elif mode == "fresh":
+                encoder = Categories.fit(x.reshape(-1, 4, 16), seed)
+                fresh = infer(encoder, x).argmax(-1)
+                rates, _, explanation = fit_rules(len(encoder.centers), fresh, actions, y)
+            elif mode == "shuffled":
+                shuffled = np.random.default_rng(seed).permutation(y)
+                rates, _, explanation = fit_rules(k, ids, actions, shuffled, concepts=concepts)
+            elif mode == "informed":
+                explanation = []
+            rows = evaluate(seed, target, mode, encoder, rates, dynamics, cases)
+            yield dict(seed=seed, bench="target" if target else "source", mode=mode,
+                       categories=len(encoder.centers), rules=explanation, trials=rows)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--output", type=Path, default=Path("train/runs/representations.jsonl"))
+    args = parser.parse_args()
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with args.output.open("x", encoding="utf8") as out:
+        for seed in SEEDS:
+            for row in run(seed):
+                print(json.dumps(row, separators=(",", ":")), file=out, flush=True)
+            print(seed, flush=True)
+
+
+if __name__ == "__main__":
+    main()
