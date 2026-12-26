@@ -66,16 +66,17 @@ def verify(model, states):
 
 @torch.no_grad()
 def score(model, states, mode):
-    active = torch.ones(len(states),dtype=torch.bool)
+    active = torch.ones(len(states),dtype=torch.bool,device=states.device)
     for _ in range(9):
         if mode=="verified":
             action = verify(model, states)
         elif mode=="lookahead":
             # Simulate every legal choice, then estimate remaining reward with the learned critic.
-            next_s, reward, done = transition(states[:,None].expand(-1,5,-1), torch.arange(5))
+            next_s, reward, done = transition(states[:,None].expand(-1,5,-1),
+                                               torch.arange(5,device=states.device))
             action = (reward+.97*(~done)*model(next_s)[1]).argmax(-1)
         elif mode=="random":
-            action = torch.randint(5,(len(states),))
+            action = torch.randint(5,(len(states),),device=states.device)
         elif mode=="policy":
             action = model(states)[0].argmax(-1)
         else:
