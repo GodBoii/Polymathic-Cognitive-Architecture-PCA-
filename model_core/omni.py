@@ -39,7 +39,7 @@ class ObjectReader(nn.Module):
         self.norm = nn.LayerNorm(width)
         self.presence = nn.Linear(width, 80)
 
-    def forward(self, image):
+    def forward(self, image, return_patches=False):
         if image.shape[1:] != (3, 128, 128):
             raise ValueError("Expected 128x128 RGB scenes")
         self.backbone.eval()
@@ -52,6 +52,8 @@ class ObjectReader(nn.Module):
             pyramid = torch.cat((local, F.interpolate(x, size=8, mode="bilinear")), 1)
         patches = self.project(pyramid.flatten(2).transpose(1, 2)) + self.spatial
         slots = self.norm(self.read(self.seeds.expand(len(image), -1, -1), patches))
+        if return_patches:
+            return slots, patches
         return slots, self.classes(slots), self.box(slots).sigmoid(), self.presence(patches.mean(1))
 
 
@@ -109,13 +111,14 @@ class Omni(StudioPCA):
                     align=.15 * (F.cross_entropy(scores, ids) + F.cross_entropy(scores.T, ids)),
                     pixels=F.l1_loss(self.high_resolution(language).float(), image))
 
-    def piece_logits(self, ids):
+    def piece_logits(self, ids, context=None):
         if not 1 <= ids.size(1) <= 256:
             raise ValueError("Invalid language context")
         x = self._add_positions_and_modality(self.pieces(ids), 0)
         # Never encode the target as bidirectional context.
+        memory = self.latent_seed.expand(len(ids), -1, -1) if context is None else context
         for layer in self.decoder:
-            x = layer(x, self.latent_seed.expand(len(ids), -1, -1), None, None)
+            x = layer(x, memory, None, None)
         return F.linear(self.final_norm(x), self.pieces.weight)
 
     def spectrum(self, wave):
