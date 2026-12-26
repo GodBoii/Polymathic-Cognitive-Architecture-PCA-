@@ -1,0 +1,161 @@
+"""Inference from one local PCA bundle. The renderer receives only approved evidence pointers."""
+import hashlib
+from pathlib import Path
+import sqlite3
+
+import sentencepiece as spm
+import torch
+
+from data_pipeline.evidence import lookup, normalize
+from data_pipeline.spatial import voxels
+from data_pipeline.unified_pairs import tokens
+from model_core.reader import batch, features, words
+from model_core.reasoning import Verdict, chain, conflict, supports_relation
+from model_core.workspace import IntegratedPCA, decision
+from scripts.semantic_memory import rank, terms, vector
+from train.landing import transition, verify
+
+
+class Session:
+    def __init__(self,path=Path("train/runs/integrated/pca.pt"),device="cpu",strict=False):
+        state = torch.load(path,map_location="cpu",weights_only=True)
+        if state["version"]!=1 or hashlib.sha256(state["database"]).hexdigest()!=state["evidence"]:
+            raise ValueError("Wrong bundle version or corrupted evidence")
+        self.model = IntegratedPCA(**state["config"])
+        self.model.load_state_dict(state["model"])
+        if strict:
+            self.model.threshold.fill_(state["strict_threshold"])
+        self.model.to(device).eval()
+        self.device = device
+        self.sp = spm.SentencePieceProcessor(model_proto=state["tokenizer"])
+        self.memory = state["semantic"]
+        self.db = sqlite3.connect(":memory:")
+        self.db.deserialize(state["database"])
+        self.db.execute("PRAGMA query_only=ON")
+
+    def close(self):
+        self.db.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self,*args):
+        self.close()
+
+    @torch.inference_mode()
+    def related(self,question):
+        memory = self.memory
+        query = vector(self.sp,self.model.recall,[question]).cpu()
+        scores,ix = rank([question],query @ memory["keys"].T,
+                         [terms(row[0]) for row in memory["rows"]])[0].topk(3)
+        return [dict(question=memory["rows"][i][0],source=memory["rows"][i][2],score=float(s))
+                for s,i in zip(scores,ix) if s>=.45]
+
+    @torch.inference_mode()
+    def plan(self,question,context="",language=None):
+        if not normalize(question) or (context and language):
+            raise ValueError("Use a nonempty question and only request translation for indexed facts")
+        prompt = self.sp.encode("Question: "+question+"\nAnswer:",add_bos=True)
+        if len(prompt)>256:
+            raise ValueError("Question exceeds 256 pieces")
+        if context:
+            source = "user"
+        else:
+            record = lookup(self.db,question,language)
+            if not record or (language and "answer" not in record):
+                return Verdict("retrieval","index","",None,1,"insufficient evidence")
+            source = record["source"]
+            if "answer" in record:
+                # Verify the question and translated value share a unique source record.
+                origins = self.db.execute("SELECT DISTINCT origin FROM facts WHERE query=?",
+                                          (normalize(question),)).fetchall()
+                answer = record["answer"]
+                valid = origins==[(source,)] and bool(answer.strip())
+                return Verdict("stored fact",source,answer,(0,len(answer)) if valid else None,1,
+                               "unique source" if valid else "ambiguous source")
+            context = record["context"]
+        if not context.strip():
+            raise ValueError("Empty passage")
+        symbolic = chain(question,context,source)
+        if symbolic:
+            return symbolic
+        if conflict(question,context):
+            return Verdict("reader",source,context,None,0,"conflicting statements")
+        if len(words(context))>512 or len(words(question))>32:
+            return Verdict("reader",source,context,None,0,"reader input too long")
+        item = features(context,question)
+        x,q = batch([item],self.device)
+        history,indices = self.model(x,q,torch.tensor([prompt],device=self.device))
+        winner,confidence = decision(history)
+        score = confidence.item()
+        if not score>=self.model.threshold.item():
+            return Verdict("reader",source,context,None,len(history),"insufficient support",score)
+        a,b = indices[0,winner.item()].tolist()
+        parts = item[2]
+        bounds = (parts[a].start(),parts[b].end())
+        if not supports_relation(question,context,bounds):
+            return Verdict("reader",source,context,None,len(history),"unsupported relation",score)
+        if not any(t.group().isalnum() for t in parts[a:b+1]):
+            return Verdict("reader",source,context,None,len(history),"invalid span",score)
+        return Verdict("reader",source,context,bounds,len(history),"passed learned check",score)
+
+    def answer(self,question,context="",language=None):
+        plan = self.plan(question,context,language)
+        result = plan.render()
+        if plan.method=="reader":
+            result["context"] = plan.evidence
+        if plan.method=="retrieval" and language in (None,"en"):
+            result["related_questions"] = self.related(question)
+        return result
+
+    @torch.inference_mode()
+    def landing(self,state):
+        if len(state)!=7 or any(type(x)!=int for x in state) or state[2]!=9 or any(
+                not 0<=x<5 for x in state[:2]+state[3:]) or state[3:5]==state[5:]:
+            raise ValueError("Expected cube x,y,9 and two distinct support and obstacle locations")
+        s = torch.tensor([state],device=self.device)
+        moves = []
+        for _ in range(9):
+            action = verify(self.model.pilot,s)
+            moves.append(action.item())
+            s,_,done = transition(s,action)
+            if done.item():
+                break
+        success = s[0,2].item()==1 and torch.equal(s[0,:2],s[0,3:5])
+        return dict(verified=success,moves=moves if success else [],final=s[0].tolist())
+
+    @torch.inference_mode()
+    def recognize(self,kind,media):
+        """Require agreement between two views before looking up the output label."""
+        from data_pipeline.omni_media import DIGITS, WORDS
+        from data_pipeline.objects import NAMES
+        core = self.model.core
+        shapes = {"speech":(6144,), "video":(4,3,64,64), "image":(3,128,128)}
+        if kind not in shapes or tuple(media.shape)!=shapes[kind] or not torch.isfinite(media).all():
+            raise ValueError("Invalid media geometry or nonfinite values")
+        x = media.to(self.device).float()
+        if kind=="speech":
+            spec = core.spectrum(torch.stack((x,x*.85)))
+            votes = core.speech_class(core.audio_state(spec).mean(1)).argmax(1)
+            names = DIGITS
+        elif kind=="video":
+            clips = torch.stack((x,.95*x))
+            votes = core.action(core.video_state(clips).mean(1)).argmax(1)
+            names = WORDS
+        else:
+            _,logits,_,_ = core.scene(torch.stack((x,x.flip(-1))))
+            labels = logits.argmax(-1).tolist()
+            common = sorted(set(labels[0]).intersection(labels[1])-{0})
+            return dict(answer=[NAMES[i-1] for i in common] or None,views=2)
+        return dict(answer=names[int(votes[0])] if votes[0]==votes[1] else None,views=2)
+
+    @torch.inference_mode()
+    def render_media(self,text):
+        ids = tokens(text,240)[None].to(self.device)
+        core = self.model.core
+        z = core.encode(text=ids,mask=ids.ne(3))
+        image = self.model.image(core.high_resolution(z),z)
+        video = core.media(z,"video")
+        sound = torch.nn.functional.softplus(core.sound(z.mean(1)).view(-1,129,49))
+        scene = torch.stack([s.argmax(1) for s in core.builder(z.mean(1)).split((3,2,7,7,7),1)],1)
+        return dict(image=image,video=video,spectrum=sound,scene=scene,occupancy=voxels(scene))
