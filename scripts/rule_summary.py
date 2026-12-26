@@ -31,13 +31,15 @@ def read_trials(path):
 
 def summarize(streams, schedules, mode):
     wins = losses = solved = count = 0
-    errors = {key: [] for key in ("all", "first", "early", "late", "unchanged")}
+    errors = {key: [] for key in ("all", "first", "early", "late", "unchanged",
+                                 "early_new", "early_return")}
     for schedule in schedules:
         for seed in (42, 43, 44):
             rows = streams[schedule, mode, seed]
             baseline = streams[schedule, "decay", seed]
             i = 0
             previous = None
+            seen = set()
             for regime, length in zip(SCHEDULES[schedule], LENGTHS[schedule]):
                 truth = [reliability(k, regime) for k in PROBES]
                 for step in range(length):
@@ -57,10 +59,13 @@ def summarize(streams, schedules, mode):
                             errors["first"].append(error)
                         elif step < 5:
                             errors["early"].append(error)
+                            kind = "early_return" if regime in seen else "early_new"
+                            errors[kind].append(error)
                         elif step >= length-3:
                             errors["late"].append(error)
                     i += 1
                 previous = truth
+                seen.add(regime)
     return dict(mode=mode, solved=solved, trials=count, wins=wins, losses=losses,
                 **{k: round(mean(v), 5) for k, v in errors.items() if v})
 
@@ -69,7 +74,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--input", type=Path, default=Path("research/changing_rules.jsonl"))
     streams = read_trials(parser.parse_args().input)
-    for names in [(s,) for s in SCHEDULES] + [("joint", "reverse", "partial")]:
+    for names in [(s,) for s in SCHEDULES] + [("joint", "reverse"), ("joint", "reverse", "partial")]:
         print(" ".join(names))
         for mode in MODES:
             print(json.dumps(summarize(streams, names, mode)))
