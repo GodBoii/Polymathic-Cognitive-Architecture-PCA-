@@ -48,10 +48,11 @@ if __name__=="__main__":
     parser.add_argument("--language")
     parser.add_argument("--render-answer",action="store_true")
     parser.add_argument("--strict",action="store_true")
+    parser.add_argument("--adaptive",action="store_true")
     parser.add_argument("--out",type=Path,default=Path("train/runs/integrated/sample"))
     args = parser.parse_args()
     if not args.question and (args.context or args.language or args.render_answer):
         parser.error("Answer options require a question")
     torch.set_num_threads(2)
-    with Session(args.bundle,strict=args.strict) as session:
+    with Session(args.bundle,strict=args.strict,adaptive=args.adaptive) as session:
         print(json.dumps(run(session,args)))
