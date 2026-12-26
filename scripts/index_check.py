@@ -1,5 +1,6 @@
 """Measure autonomous QA without supplying reference passages or answer pieces."""
 import json
+import argparse
 from pathlib import Path
 
 import numpy as np
@@ -28,5 +29,8 @@ def evaluate(session,path):
 
 if __name__=="__main__":
     torch.set_num_threads(2)
-    with Session() as session:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--bundle",type=Path,default=Path("train/runs/integrated/pca.pt"))
+    args = parser.parse_args()
+    with Session(args.bundle) as session:
         print(json.dumps(evaluate(session,Path("train/runs/knowledge/examples.npz"))))
