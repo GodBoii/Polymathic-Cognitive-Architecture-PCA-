@@ -1,5 +1,16 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Choosing whether to change an answer
+
+The [selector experiment](research/arbitration.md) kept the review model's
+nine exact matches on 340 open questions. It answered 12 more questions
+and matched four of them. Missing-evidence controls still show excess
+guessing. Use the experimental checkpoint explicitly with the local indexes.
+
+```powershell
+python -m scripts.ask "When was the director of Inception born?" --library --bundle train/runs/private/verified_choice.pt
+```
+
 ## Answer review and correction
 
 [Paired results and training commands](research/answer_review.md)
