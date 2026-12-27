@@ -38,6 +38,7 @@ class Session:
         joint = state["version"]>=2
         self.multitask = state["version"]==3
         self.graph = None
+        self.verifier = state.get("span_verifier")
         if state.get("edges"):
             from model_core.fact_graph import FactGraph
             self.graph = FactGraph(state["edges"])
@@ -89,6 +90,10 @@ class Session:
                 if checksum(Path(path))!=self.ranker["parent"]:
                     raise ValueError("The encyclopedia ranker requires its matching reader")
             self.library = open_index(library/"encyclopedia.sqlite")
+            if self.graph and state.get("place_links") and not strict:
+                from data_pipeline.place_memory import acquire
+                links = frozenset(state["place_links"])
+                self.graph.resolve = lambda subject: acquire(self.library,subject,links)
             if not self.multitask and (library/"dates.pt").is_file():
                 from model_core.timeline import Timeline
                 self.timeline = Timeline(library/"dates.pt")
@@ -189,6 +194,10 @@ class Session:
         docs = usable(question,retrieve(self.library,question))
         if self.strict:
             return Verdict("library","local index","",None,len(docs),"no structured evidence")
+        if self.verifier and docs:
+            from model_core.hypotheses import verify
+            groups = read(self,[(question,d) for d in docs],depth=5)
+            return verify(question,[item for group in groups for item in group],self.verifier)
         proposals = read(self,[(question,d) for d in docs]) if docs else []
         if self.multitask:
             from model_core.evidence_rank import choose_scored,evidence_features
