@@ -18,7 +18,7 @@ def motion(frames):
 
 
 @torch.inference_mode()
-def run(root):
+def run(root,names=("pca","specialized","discovery","relations","motion","linked","temporal","review")):
     torch.set_num_threads(2)
     corpus = Corpus(root/"omni-data",[],count=10,replay=False)
     rng = random.Random(7)
@@ -30,7 +30,7 @@ def run(root):
     def hits(batch,target):
         return int((motion(batch)@weights).argmax(1).eq(target).sum())
     print(json.dumps(dict(real=hits(frames,labels),n=len(labels))))
-    for name in ("pca","specialized","discovery","relations","motion","linked"):
+    for name in names:
         path = root/f"private/{name}.pt"
         if not path.exists():
             continue
