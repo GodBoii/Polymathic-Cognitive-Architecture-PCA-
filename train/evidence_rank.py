@@ -13,7 +13,7 @@ from scripts.knowledge_audit import questions
 from data_pipeline.omni_fetch import checksum
 
 
-def predict(session,root,part):
+def predict(session,root,part,*,depth=1):
     rows = [json.loads(line) for line in (root/f"library/retrieved-{part}.jsonl").read_text().splitlines()]
     outputs = [[] for _ in rows]
     pairs = [(i,(r["question"],d)) for i,r in enumerate(rows)
@@ -21,9 +21,9 @@ def predict(session,root,part):
     pairs.sort(key=lambda pair:len(pair[1][1]["context"]))
     for start in range(0,len(pairs),32):
         chunk = pairs[start:start+32]
-        preds = read(session,[v for _,v in chunk])
+        preds = read(session,[v for _,v in chunk],depth=depth)
         for (i,_),pred in zip(chunk,preds):
-            outputs[i].append(pred)
+            outputs[i].extend([pred] if depth==1 else pred)
     truth = list(questions(root,session.sp,part))[:len(rows)]
     if any(q!=r["question"] for (q,_),r in zip(truth,rows,strict=True)):
         raise ValueError("Question order changed")
