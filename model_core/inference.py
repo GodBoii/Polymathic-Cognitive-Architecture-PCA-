@@ -74,6 +74,8 @@ class Session:
         self.db = sqlite3.connect(":memory:")
         self.db.deserialize(state["database"])
         self.db.execute("PRAGMA query_only=ON")
+        self.search = None
+        self.diagnosis = state.get("diagnosis")
         self.library = None
         self.english = self.typed = self.archive = None
         self.competition = state.get("competition")
@@ -99,6 +101,10 @@ class Session:
                     from model_core.acquisition import Archive
                     self.abstain = state["abstain"]
                     self.archive = Archive(library,state["linker"])
+                    if self.diagnosis:
+                        from model_core.recheck import open_search
+                        self.search = open_search(library)
+                        self.revision = state["revision"]
             if self.graph and state.get("place_links") and not strict:
                 from data_pipeline.place_memory import acquire
                 links = frozenset(state["place_links"])
@@ -110,7 +116,7 @@ class Session:
     def close(self):
         if self.library is not None:
             self.library.close()
-        for index in (self.english,self.typed,self.archive):
+        for index in (self.english,self.typed,self.archive,self.search):
             if index is not None:
                 index.close()
         self.db.close()
@@ -132,6 +138,20 @@ class Session:
 
     @torch.inference_mode()
     def plan(self,question,context="",language=None):
+        draft = self._draft(question,context,language)
+        if not self.diagnosis or language or self.strict:
+            return draft
+        from model_core.claim_review import passage,credits
+        if context and draft.method=="reader":
+            return passage(draft,question,context,self.diagnosis)
+        if self.search and not context and draft.method in ("predicate","library","retrieval"):
+            if draft.reason=="competing article and structured credits":
+                from model_core.diagnosis import Cause,reviewed
+                return reviewed(draft,draft,Cause.AMBIGUOUS,"unresolved creative credits")
+            return credits(self,question,draft)
+        return draft
+
+    def _draft(self,question,context="",language=None):
         if not normalize(question) or (context and language):
             raise ValueError("Use a nonempty question and only request translation for indexed facts")
         prompt = self.sp.encode("Question: "+question+"\nAnswer:",add_bos=True)
@@ -235,6 +255,14 @@ class Session:
                 docs += self.archive.expand(question,docs)
             groups = read(self,[(question,d) for d in docs],depth=5) if docs else []
             if self.archive is not None:
+                if self.search is not None:
+                    from model_core.recheck import acquire
+                    from model_core.revision import reconsider,revise
+                    more = acquire(self.search,self.archive.articles,question,docs)
+                    extra = read(self,[(question,d) for d in more],depth=5) if more else []
+                    first,options,x = reconsider(question,[r for g in groups for r in g],
+                                                 [r for g in extra for r in g],self.competition,self.abstain)
+                    return revise(first,options,x,self.revision)
                 from model_core.abstention import candidates,decide
                 rows,x = candidates(question,[row for group in groups for row in group],self.competition)
                 return decide(rows,x,self.abstain)
