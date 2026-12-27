@@ -1,5 +1,15 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Private multitask experiment
+
+[Training, evaluation and commands](research/multitask.md) · [Shared network](model_core/multitask.py)
+
+Use `--unified` with the local question command to select the private
+multitask checkpoint. Its shared recurrent cell learns from passage QA,
+retrieval, dates, tool sequences and media. It remains opt-in because
+reading precision fell. Only source code and public benchmark diagnostics
+are published.
+
 ## Independent retrieval and tool planning
 
 [Failure analysis and local commands](research/library.md) · [Measurements](research/library_results.jsonl)
