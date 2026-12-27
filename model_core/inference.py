@@ -75,6 +75,8 @@ class Session:
         self.db.deserialize(state["database"])
         self.db.execute("PRAGMA query_only=ON")
         self.library = None
+        self.english = self.typed = None
+        self.competition = state.get("competition")
         self.timeline = None
         self.strict = strict
         if library is not None:
@@ -90,6 +92,9 @@ class Session:
                 if checksum(Path(path))!=self.ranker["parent"]:
                     raise ValueError("The encyclopedia ranker requires its matching reader")
             self.library = open_index(library/"encyclopedia.sqlite")
+            if self.competition and not strict:
+                self.english = open_index(library/"english.sqlite")
+                self.typed = open_index(library/"typed.sqlite")
             if self.graph and state.get("place_links") and not strict:
                 from data_pipeline.place_memory import acquire
                 links = frozenset(state["place_links"])
@@ -101,6 +106,9 @@ class Session:
     def close(self):
         if self.library is not None:
             self.library.close()
+        for index in (self.english,self.typed):
+            if index is not None:
+                index.close()
         self.db.close()
 
     def __enter__(self):
@@ -191,9 +199,27 @@ class Session:
         checked = checked or dated_fact(self.library,question)
         if checked:
             return checked
+        if self.typed is not None:
+            from model_core.predicate import compose,lookup as statement
+            from model_core.clause_roles import from_lead
+            model = self.competition["predicate"]
+            chain_result = compose(self.typed,question,model)
+            if chain_result:
+                return chain_result
+            linked = statement(self.typed,question,model)
+            prose = from_lead(self.english,question,self.competition)
+            if linked and prose and linked.bounds and normalize(linked.render()["answer"])!=normalize(prose.render()["answer"]):
+                return Verdict("predicate","offline sources","",None,2,"competing article and structured credits")
+            if linked or prose:
+                return linked or prose
         docs = usable(question,retrieve(self.library,question))
         if self.strict:
             return Verdict("library","local index","",None,len(docs),"no structured evidence")
+        if self.english is not None:
+            from model_core.competition import judge
+            docs += usable(question,retrieve(self.english,question))
+            groups = read(self,[(question,d) for d in docs],depth=5) if docs else []
+            return judge(question,[row for group in groups for row in group],self.competition)
         if self.verifier and docs:
             from model_core.hypotheses import verify
             groups = read(self,[(question,d) for d in docs],depth=5)
@@ -213,8 +239,10 @@ class Session:
     def answer(self,question,context="",language=None):
         plan = self.plan(question,context,language)
         result = plan.render()
-        if plan.method in ("reader","library","biography","chronology","timeline","graph"):
+        if plan.method in ("reader","library","biography","chronology","timeline","graph","predicate"):
             result["context"] = plan.evidence
+        if plan.method=="predicate" and plan.bounds:
+            result["warning"] = "Historical DBpedia snapshot. Check the linked records."
         if plan.method=="library" and plan.bounds:
             result["warning"] = "Experimental extraction. Check the linked source and passage."
         if plan.method=="retrieval" and language in (None,"en"):
