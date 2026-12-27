@@ -4,6 +4,7 @@ from urllib.parse import quote
 
 import torch
 
+from data_pipeline.typed_facts import key
 from model_core.reasoning import Verdict
 
 
@@ -63,9 +64,9 @@ def resolve(rows,kind):
     values = {(s,b) for s,k,b in rows if role(k)==kind}
     if not values:
         return None
-    if len(values)>1:
+    if len({obj for _,obj in values})>1:
         return Verdict("predicate","DBpedia 2016-10","",None,1,"multiple subjects or objects")
-    subject,obj = values.pop()
+    subject,obj = min(values,key=lambda pair:(len(pair[0]),pair[0]))
     predicate = next(k for s,k,b in rows if (s,b)==(subject,obj) and role(k)==kind)
     source = "https://dbpedia.org/resource/"+quote(subject.replace(" ","_"),safe="()")
     text = f"{subject} [{predicate}] {obj}"
@@ -91,3 +92,24 @@ def lookup(db,question,model):
     if len(candidates)>1:
         return Verdict("predicate","DBpedia 2016-10","",None,1,"ambiguous subject")
     return candidates[0] if candidates else None
+
+
+def compose(db,question,model):
+    """Require a unique intermediate person and exact identity for the next hop."""
+    match = re.fullmatch(r"where (was|did) the (director|author|producer|creator) of (.+?) (born|die)",
+                         question.strip().rstrip("?"),re.I)
+    if not match or (match[1].lower(),match[4].lower()) not in {("was","born"),("did","die")}:
+        return None
+    first = lookup(db,f"Who is the {match[2]} of {match[3]}?",model)
+    if not first or not first.bounds:
+        return Verdict("predicate","DBpedia 2016-10","",None,1,"unresolved intermediate person")
+    name = first.render()["answer"]
+    records = db.execute("SELECT subject,kind,object FROM facts WHERE key=? AND subject=?",
+                         (key(name),name)).fetchall()
+    second = resolve(records,"birthPlace" if match[4].lower()=="born" else "deathPlace")
+    if not second or not second.bounds or not second.evidence.startswith(name+" ["):
+        return Verdict("predicate",first.source,first.evidence,None,2,"missing or ambiguous second hop")
+    text = first.evidence+"\n"+second.evidence
+    answer = second.render()["answer"]
+    return Verdict("predicate",first.source+" | "+second.source,text,(len(text)-len(answer),len(text)),
+                   2,"linked DBpedia 2016-10 statements")
