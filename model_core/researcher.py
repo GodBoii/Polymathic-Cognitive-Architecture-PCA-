@@ -9,7 +9,6 @@ from model_core.contrast import adjust_batch
 from model_core.library import terms
 from model_core.reader import batch, features, words
 from model_core.reasoning import Verdict, conflict
-from model_core.workspace import decision
 
 
 def compatible(question,answer):
@@ -25,7 +24,7 @@ def compatible(question,answer):
 
 
 @torch.inference_mode()
-def read(session,examples):
+def read(session,examples,*,depth=1):
     """Examples contain only (question, source row) pairs."""
     items = [features(doc["context"],q) for q,doc in examples]
     x,qids = batch(items,session.device)
@@ -36,16 +35,29 @@ def read(session,examples):
     if hasattr(session.model,"contrast"):
         history = adjust_batch(history,session.model.contrast,session.contrast_scale,
                                [(doc["context"],q) for q,doc in examples],pairs)
-    winner,confidence = decision(history)
-    selected = pairs[torch.arange(len(items),device=session.device),winner].tolist()
-    scores = history[-1][0].softmax(1).amax(1).tolist()
+    logits,check,related = history[-1]
+    if not 1<=depth<=8:
+        raise ValueError("Expected one to eight hypotheses per passage")
+    indices = logits.argsort(descending=True,stable=True)[:,:depth]
+    selected = pairs.gather(1,indices.unsqueeze(-1).expand(-1,-1,2)).tolist()
+    scores = logits.softmax(1).gather(1,indices).tolist()
+    confidence = (check.gather(1,indices).sigmoid()*related.sigmoid()[:,None]).tolist()
+    valid = logits.gather(1,indices).gt(-1000).tolist()
     proposals = []
-    for (question,doc),item,(a,b),score,peak in zip(examples,items,selected,confidence.tolist(),scores):
-        bounds = (item[2][a].start(),item[2][b].end())
+    for i,((question,doc),item) in enumerate(zip(examples,items)):
         text = doc["context"]
-        value = text[slice(*bounds)]
-        allowed = score>0 and compatible(question,value) and not conflict(question,text)
-        proposals.append(dict(doc=doc,bounds=bounds,answer=value,confidence=score,peak=peak,allowed=allowed))
+        consistent = not conflict(question,text)
+        group = []
+        for j,(a,b) in enumerate(selected[i]):
+            if j and not valid[i][j]:
+                continue
+            bounds = (item[2][a].start(),item[2][b].end())
+            value = text[slice(*bounds)]
+            score = confidence[i][j]
+            allowed = valid[i][j] and score>0 and compatible(question,value) and consistent
+            group.append(dict(doc=doc,bounds=bounds,answer=value,confidence=score,
+                              peak=scores[i][j],allowed=allowed))
+        proposals.append(group[0] if depth==1 else group)
     return proposals
 
 
