@@ -75,6 +75,7 @@ class Session:
         self.db.deserialize(state["database"])
         self.db.execute("PRAGMA query_only=ON")
         self.search = None
+        self.loop = None
         self.diagnosis = state.get("diagnosis")
         self.arbitration = state.get("arbitration")
         self.library = None
@@ -98,6 +99,9 @@ class Session:
             if self.competition and not strict:
                 self.english = open_index(library/"english.sqlite")
                 self.typed = open_index(library/"typed.sqlite")
+                if "loop" in state:
+                    from model_core.loop_query import LoopQuery
+                    self.loop = LoopQuery(state["loop"],library,self.model.core,self.timeline)
                 if "linker" in state:
                     from model_core.acquisition import Archive
                     self.abstain = state["abstain"]
@@ -117,7 +121,7 @@ class Session:
     def close(self):
         if self.library is not None:
             self.library.close()
-        for index in (self.english,self.typed,self.archive,self.search):
+        for index in (self.english,self.typed,self.archive,self.search,self.loop):
             if index is not None:
                 index.close()
         self.db.close()
@@ -228,7 +232,15 @@ class Session:
             from model_core.linked_dates import plan as linked_dates
             date_result = linked_dates(self,question)
             if date_result:
+                if self.loop and not date_result.bounds and date_result.reason in ("no unique biography","birth date unavailable"):
+                    recovered = self.loop.plan(self.typed,question,self.adaptive)
+                    if recovered and recovered.bounds:
+                        return recovered
                 return date_result
+        if self.loop:
+            result = self.loop.plan(self.typed,question,self.adaptive)
+            if result and not (len(result.program)==1 and result.reason.startswith("missing ")):
+                return result
         checked = self.timeline.plan(self.library,question) if self.timeline else None
         checked = checked or dated_fact(self.library,question)
         if checked:
@@ -291,9 +303,9 @@ class Session:
     def answer(self,question,context="",language=None):
         plan = self.plan(question,context,language)
         result = plan.render()
-        if plan.method in ("reader","library","biography","chronology","timeline","graph","predicate","linked"):
+        if plan.method in ("reader","library","biography","chronology","timeline","graph","predicate","linked","loop"):
             result["context"] = plan.evidence
-        if plan.method=="predicate" and plan.bounds:
+        if plan.method in ("predicate","loop") and plan.bounds:
             result["warning"] = "Historical DBpedia snapshot. Check the linked records."
         if plan.method=="library" and plan.bounds:
             result["warning"] = "Experimental extraction. Check the linked source and passage."
