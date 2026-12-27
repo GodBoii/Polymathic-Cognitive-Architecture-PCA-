@@ -1,4 +1,5 @@
 """Contrast correct answers against the hardest wrong candidate in each question."""
+import argparse
 import json
 from pathlib import Path
 
@@ -17,7 +18,7 @@ def merged(folder,part):
         yield q,a,base+extra
 
 
-def fit(rows,models):
+def fit(rows,models,margin_weight):
     groups,features,targets = [],[],[]
     for i,(q,a,items) in enumerate(rows):
         if items:
@@ -35,7 +36,7 @@ def fit(rows,models):
         hardest = hardest.scatter_reduce(0,ix[~y],scores[~y],"amax")
         pairwise = F.softplus(hardest[ix[y]]-scores[y]).mean()
         loss = F.binary_cross_entropy_with_logits(scores,y.float(),pos_weight=scores.new_tensor(30.))
-        loss = loss + .15*pairwise + .0003*head.weight.square().sum()
+        loss = loss + margin_weight*pairwise + .0003*head.weight.square().sum()
         opt.zero_grad()
         loss.backward()
         torch.nn.utils.clip_grad_norm_(head.parameters(),2.,error_if_nonfinite=True)
@@ -52,22 +53,25 @@ def check(rows,models):
     return candidates
 
 
-def run(root):
+def run(root,ablate=False):
     torch.manual_seed(231)
     torch.set_num_threads(2)
     folder = root/"private"
     models = {k:torch.load(folder/f"{k}.pt",weights_only=True) for k in ("predicate","clauses")}
-    fit(merged(folder,0),models)
+    fit(merged(folder,0),models,0. if ablate else .15)
     for part in (1,2):
         rows = list(merged(folder,part))
         scores = check(rows,models)
         if part==1:
             models["threshold"] = calibrate(scores,len(rows))
-            torch.save(models,folder/"competition.pt")
+            if not ablate:
+                torch.save(models,folder/"competition.pt")
         hits = [hit for score,hit in scores if score>=models["threshold"]]
         print(json.dumps(dict(part=part,n=len(rows),threshold=models["threshold"],
                               emitted=len(hits),exact=sum(hits))),flush=True)
 
 
 if __name__=="__main__":
-    run(Path("train/runs"))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--ablate",action="store_true",help="Remove the pairwise loss without saving weights")
+    run(Path("train/runs"),parser.parse_args().ablate)
