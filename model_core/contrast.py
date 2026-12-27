@@ -1,11 +1,13 @@
 """Score the clause and immediate neighbors of a proposed answer against its question."""
 from collections import Counter
 from functools import lru_cache
+import re
 
 import torch
 from torch import nn
 
 from model_core.reader import words
+from model_core.reasoning import supports_relation
 
 
 STOP = frozenset("a an the of for from by are in on at during was were been did does do has have had is to who whom what where when why which how many much and as it this that".split())
@@ -84,8 +86,32 @@ class Contrast(nn.Module):
         return self.net(x).squeeze(-1)
 
 
-def adjust(trace, ranker, scale, text, question, pairs):
+def eligible(text,question,pairs):
+    """Exclude sentence spillover and incompatible relations before deciding."""
+    tokens = words(text)
+    allowed = []
+    for a,b in pairs:
+        if b>=len(tokens):
+            allowed.append(False)
+            continue
+        bounds = (tokens[a].start(),tokens[b].end())
+        candidate = text[slice(*bounds)]
+        # Preserve abbreviations like U.S. and proper names like St. Louis.
+        crosses = re.search(r"(?:[!?]|\b\w{3,}\.)\s+[A-Z]",candidate)
+        allowed.append(not crosses and any(c.isalnum() for c in candidate)
+                       and supports_relation(question,text,bounds))
+    return allowed
+
+
+def adjust_batch(trace,ranker,scale,examples,pairs):
     scores,check,related = trace[-1]
-    facts = describe(text,question,pairs[0].tolist())
-    delta = ranker(scores.new_tensor(facts)[None])
-    return trace[:-1]+[(scores+scale*delta,check,related)]
+    rows = [(text,q,ix) for (text,q),ix in zip(examples,pairs.tolist(),strict=True)]
+    delta = ranker(scores.new_tensor([describe(*row) for row in rows]))
+    allowed = torch.tensor([eligible(*row) for row in rows],device=scores.device)
+    allowed &= scores.gt(-1000)
+    return trace[:-1]+[((scores+scale*delta).masked_fill(~allowed,-1e4),
+                        check.masked_fill(~allowed,-1e4),related)]
+
+
+def adjust(trace, ranker, scale, text, question, pairs):
+    return adjust_batch(trace,ranker,scale,[(text,question)],pairs)
