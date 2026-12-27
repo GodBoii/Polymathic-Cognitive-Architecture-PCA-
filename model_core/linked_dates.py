@@ -65,10 +65,21 @@ def plan(session,question):
             if archive.match(title,text)==title:
                 leads.append((text,url))
             elif (other:=parse_birth(text)) and (primary:=parse_birth(body)) and other[0]!=primary[0]:
-                return missing("conflicting dates or ambiguous identity")
+                refusal = missing("conflicting dates or ambiguous identity")
+                if getattr(session,"diagnosis",None):
+                    from model_core.diagnosis import Cause,reviewed
+                    return reviewed(refusal,refusal,Cause.AMBIGUOUS,"verify identity before comparing dates")
+                return refusal
     facts = [(parse_birth(text),text,url) for text,url in leads]
     dates = {fact[0] for fact,_,_ in facts if fact}
     if len(dates)>1:
+        if getattr(session,"diagnosis",None):
+            from model_core.diagnosis import Claim,diagnose,reviewed
+            claims = [Claim(title,"birthDate",fact[0].isoformat(),url) for fact,_,url in facts if fact]
+            cause = diagnose(claims,"birthDate",None,session.diagnosis)
+            refusal = Verdict("linked"," | ".join(c.source for c in claims),
+                              "\n".join(c.value for c in claims),None,len(claims),"disputed birth date")
+            return reviewed(refusal,refusal,cause,"withheld incompatible dates")
         return missing("disputed birth date")
     if not dates:
         return dated_fact(session.library,question) or missing("birth date unavailable")
