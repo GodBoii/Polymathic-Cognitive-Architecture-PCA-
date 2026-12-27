@@ -13,6 +13,7 @@ from model_core.reader import batch, features, words
 from model_core.order import compare
 from model_core.reference import Reference
 from model_core.joint import JointPCA
+from model_core.contrast import Contrast,adjust
 from model_core.grounded_media import MediaMatch, LABELS, observe, queries
 from model_core.reasoning import Verdict, chain, conflict, supports_relation
 from model_core.workspace import IntegratedPCA, decision
@@ -21,6 +22,9 @@ from train.landing import transition, verify
 
 
 def preferred_bundle(root=Path("train/runs")):
+    contrast = root/"contrast/selected.pt"
+    if contrast.is_file():
+        return contrast
     joint = root/"joint/selected.pt"
     return joint if joint.is_file() else root/"integrated/pca.pt"
 
@@ -33,6 +37,10 @@ class Session:
         joint = state["version"]==2
         self.model = (JointPCA if joint else IntegratedPCA)(**state["config"])
         self.model.load_state_dict(state["model"])
+        if "contrast" in state:
+            self.model.contrast = Contrast()
+            self.model.contrast.load_state_dict(state["contrast"]["weights"])
+            self.contrast_scale = state["contrast"]["scale"]
         self.retrieval_threshold = state.get("strict_threshold") if joint else None
         self.power = 1.
         if joint and "selection" in state:
@@ -111,6 +119,8 @@ class Session:
         item = features(context,question)
         x,q = batch([item],self.device)
         history,indices = self.model(x,q,torch.tensor([prompt],device=self.device),adaptive=self.adaptive)
+        if hasattr(self.model,"contrast"):
+            history = adjust(history,self.model.contrast,self.contrast_scale,context,question,indices)
         # Retrieval can miss the topic entirely even with matching keywords.
         retrieved = source!="user" and self.retrieval_threshold is not None
         winner,confidence = decision(history,1. if retrieved else self.power)
