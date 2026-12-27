@@ -1,5 +1,18 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Cross-document evidence and abstention
+
+[Latest experiment and reproduction steps](research/linked_evidence.md) · [Prior role experiments](research/competing_roles.md)
+
+The local linked checkpoint searches alternate titles and historical
+abstracts, checks conflicting dates and can decline all proposed spans.
+It matched 9 of 48 attempts on 340 English questions, compared with 13
+of 100 attempts for the previous relations checkpoint. Both remain opt-in.
+
+```powershell
+python -m scripts.ask "When was the director of Inception born?" --library --bundle train/runs/private/linked.pt
+```
+
 ## Private multitask experiment
 
 [Training, evaluation and commands](research/multitask.md) · [Shared network](model_core/multitask.py)
