@@ -14,16 +14,45 @@ FAILED = 7
 BEGIN = 8
 
 
+def order_logits(left,right):
+    """Log odds of earlier vs later, excluding ties in the two year distributions."""
+    def earlier(a,b):
+        below = F.pad(a.cumsum(-1)[...,:-1],(1,0))
+        return (below*b).sum(-1).clamp_min(1e-12).log()
+    a,b = left.float().softmax(-1),right.float().softmax(-1)
+    return earlier(a,b)-earlier(b,a)
+
+
+class ActionContext(nn.Module):
+    """Combine task evidence with observed tool frequencies and recent transitions."""
+    def __init__(self,width):
+        super().__init__()
+        self.prompt = nn.Linear(width,8,bias=False)
+        self.events = nn.Linear(9*3+1,8)
+        for p in self.parameters():
+            nn.init.zeros_(p)
+
+    def forward(self,x,history):
+        current = F.one_hot(history,9).to(x.dtype)
+        previous = F.pad(current[:,:-1],(0,0,1,0))
+        steps = current.new_ones(current.shape[:2]+(1,)).cumsum(1)
+        frequencies = current.cumsum(1)/steps
+        observed = torch.cat((current,previous,frequencies,steps.log()/4),-1)
+        return self.prompt(x)[:,None]+self.events(observed)
+
+
 class MultitaskPCA(JointPCA):
-    def __init__(self,width,layers,entities,vocabulary,task_skip=False):
+    def __init__(self,width,layers,entities,vocabulary,task_skip=False,action_context=False,ordinal=False):
         super().__init__(width,layers)
         self.contrast = Contrast()
         self.matcher = MediaMatch(width)
+        self.ordinal = ordinal
         self.calendar = DateMemory(entities)
         self.task = nn.Linear(vocabulary+1,128)
         self.task_skip = nn.Linear(vocabulary+1,len(ACTIONS),bias=False) if task_skip else None
         if task_skip:
             nn.init.zeros_(self.task_skip.weight)
+        self.action_context = ActionContext(vocabulary+1) if action_context else None
         self.event = nn.Embedding(9,128)
         self.next_action = nn.Linear(128,len(ACTIONS))
         self.topics = nn.Linear(128,vocabulary)
@@ -48,6 +77,8 @@ class MultitaskPCA(JointPCA):
         logits = torch.stack(predictions,1)
         if self.task_skip is not None:
             logits = logits + self.task_skip(x)[:,None]
+        if self.action_context is not None:
+            logits = logits + self.action_context(x,history)
         return logits,self.topics(state)
 
     def years(self,ids):
@@ -56,6 +87,8 @@ class MultitaskPCA(JointPCA):
         return self.calendar.years(x+.05*self.year_feedback(z)).view(-1,2,524)
 
     def compare_years(self,left,right):
+        if self.ordinal:
+            return order_logits(self.years(left)[:,0],self.years(right)[:,0])
         x,y = self.calendar.entity(left),self.calendar.entity(right)
         # Subtract the two scalar scores so the learned intercept cancels.
         return (self.earlier(self.workspace.refine(x,y))-self.earlier(self.workspace.refine(y,x))).flatten()
