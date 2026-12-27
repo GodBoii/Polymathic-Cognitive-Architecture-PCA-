@@ -41,8 +41,25 @@ class ActionContext(nn.Module):
         return self.prompt(x)[:,None]+self.events(observed)
 
 
+class TransitionCorrection(nn.Module):
+    """Predict a residual for each observed transition, including start and failure."""
+    def __init__(self,width):
+        super().__init__()
+        self.pairs = nn.Embedding(81,len(ACTIONS))
+        self.prompt = nn.Linear(width,3*len(ACTIONS),bias=False)
+        nn.init.zeros_(self.pairs.weight)
+        nn.init.zeros_(self.prompt.weight)
+
+    def forward(self,x,h):
+        previous = F.pad(h[:,:-1],(1,0),value=BEGIN)
+        category = h.eq(BEGIN).long()+2*h.eq(FAILED).long()
+        task = self.prompt(x).view(len(x),3,-1)
+        return self.pairs(9*previous+h)+task.gather(1,category[...,None].expand(-1,-1,len(ACTIONS)))
+
+
 class MultitaskPCA(JointPCA):
-    def __init__(self,width,layers,entities,vocabulary,task_skip=False,action_context=False,ordinal=False):
+    def __init__(self,width,layers,entities,vocabulary,task_skip=False,action_context=False,ordinal=False,
+                 transitions=False):
         super().__init__(width,layers)
         self.contrast = Contrast()
         self.matcher = MediaMatch(width)
@@ -53,6 +70,7 @@ class MultitaskPCA(JointPCA):
         if task_skip:
             nn.init.zeros_(self.task_skip.weight)
         self.action_context = ActionContext(vocabulary+1) if action_context else None
+        self.transitions = TransitionCorrection(vocabulary+1) if transitions else None
         self.event = nn.Embedding(9,128)
         self.next_action = nn.Linear(128,len(ACTIONS))
         self.topics = nn.Linear(128,vocabulary)
@@ -79,6 +97,8 @@ class MultitaskPCA(JointPCA):
             logits = logits + self.task_skip(x)[:,None]
         if self.action_context is not None:
             logits = logits + self.action_context(x,history)
+        if self.transitions is not None:
+            logits = logits + self.transitions(x,history)
         return logits,self.topics(state)
 
     def years(self,ids):
