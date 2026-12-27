@@ -1,0 +1,83 @@
+"""Joint PCA with the same recurrent cell for evidence, actions, dates and media."""
+import torch
+from torch import nn
+from torch.nn import functional as F
+
+from model_core.contrast import Contrast
+from model_core.grounded_media import MediaMatch,observe,queries
+from model_core.joint import JointPCA
+from train.date_memory import DateMemory
+
+
+ACTIONS = ("inspect","version","validate","edit","connector","visual","other","stop")
+FAILED = 7
+BEGIN = 8
+
+
+class MultitaskPCA(JointPCA):
+    def __init__(self,width,layers,entities,vocabulary):
+        super().__init__(width,layers)
+        self.contrast = Contrast()
+        self.matcher = MediaMatch(width)
+        self.calendar = DateMemory(entities)
+        self.task = nn.Linear(vocabulary+1,128)
+        self.event = nn.Embedding(9,128)
+        self.next_action = nn.Linear(128,len(ACTIONS))
+        self.topics = nn.Linear(128,vocabulary)
+        self.sense = nn.Sequential(nn.LayerNorm(width),nn.Linear(width,128))
+        self.visual_feedback = nn.Linear(128,width)
+        self.year_feedback = nn.Linear(128,128)
+        self.earlier = nn.Linear(128,1)
+        self.document = nn.Sequential(nn.Linear(24,128),nn.Tanh())
+        self.support = nn.Linear(128,1)
+        for head in (self.visual_feedback,self.year_feedback):
+            nn.init.zeros_(head.weight)
+            nn.init.zeros_(head.bias)
+
+    def actions(self,x,history):
+        if history.ndim!=2 or not 1<=history.size(1)<=65:
+            raise ValueError("Supply a start marker and up to 64 observed events")
+        state = self.task(x).tanh()
+        predictions = []
+        for event in self.event(history).unbind(1):
+            state = self.workspace.refine(event,state)
+            predictions.append(self.next_action(state))
+        return torch.stack(predictions,1),self.topics(state)
+
+    def years(self,ids):
+        x = self.calendar.entity(ids)
+        z = self.workspace.refine(x,x)
+        return self.calendar.years(x+.05*self.year_feedback(z)).view(-1,2,524)
+
+    def compare_years(self,left,right):
+        x,y = self.calendar.entity(left),self.calendar.entity(right)
+        # Subtract the two scalar scores so the learned intercept cancels.
+        return (self.earlier(self.workspace.refine(x,y))-self.earlier(self.workspace.refine(y,x))).flatten()
+
+    def support_scores(self,prompt,features):
+        state = self.recall.think(prompt)[0]
+        return self.support(self.workspace.refine(self.document(features),state)).flatten()
+
+    def match_media(self,kind,states,bank):
+        h = self.sense(states)
+        feedback = self.workspace.refine(h,h)
+        return self.matcher(kind,states+.05*self.visual_feedback(feedback),bank)
+
+    def media_loss(self,sp,kind,x,target,caption):
+        states,base = observe(self.core,kind,x)
+        logits = self.match_media(kind,states,queries(self,sp,kind))
+        z = self.core.encode(text=caption,mask=caption.ne(3))
+        if kind=="image":
+            labels = F.one_hot(target[:,:,0].long(),81).amax(1)[:,1:].float()
+            labels = labels/labels.sum(1,keepdim=True).clamp_min(1)
+            output = self.image(self.core.high_resolution(z),z)
+            generation = F.l1_loss(output,x)
+        elif kind=="video":
+            labels = target
+            output = self.core.media(z,"video")
+            generation = F.l1_loss(output,x)+.25*(output-x).diff(dim=1).abs().mean()
+        else:
+            labels = target
+            output = F.softplus(self.core.sound(z.mean(1)).reshape(-1,129,49))
+            generation = F.mse_loss(output,self.core.spectrum(x))
+        return F.cross_entropy(logits,labels)+.2*F.cross_entropy(base,labels)+generation
