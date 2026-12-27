@@ -1,8 +1,22 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Answer review and correction
+
+[Paired results and training commands](research/answer_review.md)
+
+The optional review checkpoint checks explicit statements and searches
+additional offline documents. On 340 open questions it matched 9 of 41
+attempts. Three newly correct answers were offset by three lost matches.
+
+```powershell
+python -m scripts.ask "Who directed Titanic?" --library --bundle train/runs/private/review.pt
+python -m scripts.ask "Who directed the 1997 film Titanic?" --library --bundle train/runs/private/review.pt
+python -m scripts.ask "Who was born earlier, Ari or Pat?" --context "Ari was born in 1983. Pat was born in 1964." --bundle train/runs/private/review.pt
+```
+
 ## Cross-document evidence and abstention
 
-[Latest experiment and reproduction steps](research/linked_evidence.md) · [Prior role experiments](research/competing_roles.md)
+[Linking experiment and reproduction steps](research/linked_evidence.md) · [Prior role experiments](research/competing_roles.md)
 
 The local linked checkpoint searches alternate titles and historical
 abstracts, checks conflicting dates and can decline all proposed spans.
