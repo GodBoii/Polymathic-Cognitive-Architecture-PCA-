@@ -9,6 +9,14 @@ from train.date_memory import DateMemory
 
 
 class Timeline:
+    @classmethod
+    def shared(cls,rows,network):
+        timeline = cls.__new__(cls)
+        timeline.rows = rows
+        timeline.ids = {r[0].casefold():i for i,r in enumerate(rows)}
+        timeline.network = network
+        return timeline
+
     def __init__(self,path):
         artifact = torch.load(path,map_location="cpu",weights_only=True)
         self.rows = artifact["rows"]
@@ -22,7 +30,12 @@ class Timeline:
         index = self.ids.get(name.strip().casefold())
         if index is None:
             return None
-        years = (self.model(torch.tensor([index])).argmax(-1)[0]+1500).tolist()
+        if hasattr(self,"network"):
+            device = self.network.calendar.entity.weight.device
+            scores = self.network.years(torch.tensor([index],device=device))
+        else:
+            scores = self.model(torch.tensor([index]))
+        years = (scores.argmax(-1)[0]+1500).tolist()
         row = biography(db,self.rows[index][0])
         if row is None or row[-1] is None or years!=[row[-2].year,row[-1].year]:
             return None
