@@ -76,6 +76,7 @@ class Session:
         self.db.execute("PRAGMA query_only=ON")
         self.search = None
         self.diagnosis = state.get("diagnosis")
+        self.arbitration = state.get("arbitration")
         self.library = None
         self.english = self.typed = self.archive = None
         self.competition = state.get("competition")
@@ -260,8 +261,12 @@ class Session:
                     from model_core.revision import reconsider,revise
                     more = acquire(self.search,self.archive.articles,question,docs)
                     extra = read(self,[(question,d) for d in more],depth=5) if more else []
-                    first,options,x = reconsider(question,[r for g in groups for r in g],
-                                                 [r for g in extra for r in g],self.competition,self.abstain)
+                    base = [r for g in groups for r in g]
+                    new = [r for g in extra for r in g]
+                    first,options,x = reconsider(question,base,new,self.competition,self.abstain)
+                    if self.arbitration:
+                        from model_core.arbitration import arbitrate
+                        return arbitrate(question,first,options,x,base+new,self.revision,self.arbitration)
                     return revise(first,options,x,self.revision)
                 from model_core.abstention import candidates,decide
                 rows,x = candidates(question,[row for group in groups for row in group],self.competition)
