@@ -67,11 +67,24 @@ if __name__ == "__main__":
     parser.add_argument("--strict",action="store_true")
     parser.add_argument("--library",action="store_true")
     parser.add_argument("--workspace",action="store_true",help="Run the private read-only task planner")
+    parser.add_argument("--unified",action="store_true",help="Use the private multitask checkpoint")
     args = parser.parse_args()
     torch.set_num_threads(2)
+    if args.unified:
+        if args.bundle or args.legacy or args.model_only:
+            parser.error("Choose one model")
+        args.bundle = Path("train/runs/private/pca.pt")
     if args.workspace:
-        if args.library or args.model_only or args.legacy or args.context or args.bundle or args.language or args.strict:
+        if args.library or args.model_only or args.legacy or args.context or args.language or args.strict:
             parser.error("Workspace questions use the local planner alone")
+        if args.bundle:
+            from model_core.inference import Session
+            from scripts.private_agent import workspace
+            with Session(args.bundle) as session:
+                if not session.multitask:
+                    parser.error("Workspace mode needs the private multitask checkpoint")
+                print(json.dumps(workspace(session,args.question,Path.cwd(),execute=True)))
+            raise SystemExit(0)
         from scripts.local_planner import run
         print(json.dumps(run(args.question,Path.cwd(),execute=True)))
         raise SystemExit(0)
