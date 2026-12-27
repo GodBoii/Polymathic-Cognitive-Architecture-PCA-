@@ -12,11 +12,12 @@ from model_core.researcher import read,usable
 from scripts.knowledge_audit import questions
 
 
-def generate(session,db,rows):
+def generate(session,db,rows,*,candidates=None):
     outputs = [[] for _ in rows]
     pending = []
     for i,(question,_) in enumerate(rows):
-        for doc in usable(question,retrieve(db,question)):
+        docs = usable(question,retrieve(db,question)) if candidates is None else candidates[i]
+        for doc in docs:
             pending.append((i,(question,doc)))
     print("Passages",len(pending),flush=True)
     pending.sort(key=lambda pair:len(pair[1][1]["context"]))
