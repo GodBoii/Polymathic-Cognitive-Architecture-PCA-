@@ -1,10 +1,19 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Candidate context and competing entities
+
+[Experiment and commands](research/contrast.md) · [Measurements](research/contrast_results.jsonl)
+
+The CLI prefers `train/runs/contrast/selected.pt` when available. On
+1,024 new passage questions it returned 432 exact answers from 868
+responses. The previous model returned 418 from 903. On the earlier
+2,048 questions it lost three exact answers. Independent recall remains weak.
+
 ## Joint answer training
 
 [Failure analysis and commands](research/joint.md) · [Measurements](research/joint_results.jsonl) · [Joint model](model_core/joint.py)
 
-The question and integrated commands now prefer the local
+Without the contrast bundle, the question and integrated commands prefer the local
 `train/runs/joint/selected.pt` checkpoint. On 1,413 passage questions it
 returned 513 exact answers among 1,268 responses. With `--strict` it
 returned 259 exact answers among 370 responses. Factual QA without
