@@ -30,7 +30,8 @@ def preferred_bundle(root=Path("train/runs")):
 
 
 class Session:
-    def __init__(self,path=Path("train/runs/integrated/pca.pt"),device="cpu",strict=False,adaptive=False):
+    def __init__(self,path=Path("train/runs/integrated/pca.pt"),device="cpu",strict=False,adaptive=False,
+                 library=None):
         state = torch.load(path,map_location="cpu",weights_only=True)
         if state["version"] not in (1,2) or hashlib.sha256(state["database"]).hexdigest()!=state["evidence"]:
             raise ValueError("Wrong bundle version or corrupted evidence")
@@ -61,8 +62,24 @@ class Session:
         self.db = sqlite3.connect(":memory:")
         self.db.deserialize(state["database"])
         self.db.execute("PRAGMA query_only=ON")
+        self.library = None
+        self.timeline = None
+        self.strict = strict
+        if library is not None:
+            from model_core.library import open_index
+            from data_pipeline.omni_fetch import checksum
+            library = Path(library)
+            self.ranker = torch.load(library/"ranker.pt",map_location="cpu",weights_only=True)
+            if checksum(Path(path))!=self.ranker["parent"]:
+                raise ValueError("The encyclopedia ranker requires its matching reader")
+            self.library = open_index(library/"encyclopedia.sqlite")
+            if (library/"dates.pt").is_file():
+                from model_core.timeline import Timeline
+                self.timeline = Timeline(library/"dates.pt")
 
     def close(self):
+        if self.library is not None:
+            self.library.close()
         self.db.close()
 
     def __enter__(self):
@@ -95,6 +112,8 @@ class Session:
                 if fact:
                     return fact
             record = lookup(self.db,question,language)
+            if self.library is not None and not language and not (record and "answer" in record):
+                return self.research(question)
             if not record or (language and "answer" not in record):
                 return Verdict("retrieval","index","",None,1,"insufficient evidence")
             source = record["source"]
@@ -137,11 +156,29 @@ class Session:
             return Verdict("reader",source,context,None,len(history),"invalid span",score)
         return Verdict("reader",source,context,bounds,len(history),"passed learned check",score)
 
+    @torch.inference_mode()
+    def research(self,question):
+        from model_core.biography import dated_fact
+        from model_core.library import retrieve
+        from model_core.researcher import read,usable
+        from model_core.evidence_rank import choose
+        checked = self.timeline.plan(self.library,question) if self.timeline else None
+        checked = checked or dated_fact(self.library,question)
+        if checked:
+            return checked
+        docs = usable(question,retrieve(self.library,question))
+        if self.strict:
+            return Verdict("library","local index","",None,len(docs),"no structured evidence")
+        proposals = read(self,[(question,d) for d in docs]) if docs else []
+        return choose(question,proposals,self.ranker,self.ranker["threshold"])
+
     def answer(self,question,context="",language=None):
         plan = self.plan(question,context,language)
         result = plan.render()
-        if plan.method=="reader":
+        if plan.method in ("reader","library","biography","chronology","timeline"):
             result["context"] = plan.evidence
+        if plan.method=="library" and plan.bounds:
+            result["warning"] = "Experimental extraction. Check the linked source and passage."
         if plan.method=="retrieval" and language in (None,"en"):
             result["related_questions"] = self.related(question)
         return result
