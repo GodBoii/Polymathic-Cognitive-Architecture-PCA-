@@ -1,5 +1,20 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Looped reasoning
+
+[Training and depth comparisons](research/middle_loop.md)
+
+The local loop checkpoint repeats encoder blocks 2 and 3 on supported
+relation questions, then checks each predicted step against historical
+records. The packaged mode uses three residual passes. Compare it with
+the single-pass, direct or gated variants using the same local indexes.
+Use `--adaptive` to allow early stopping or `--loop-depth` for 1–6 passes.
+
+```powershell
+python -m scripts.ask "What is the birth name of the director of Inception?" --library --loop-mode residual
+python -m scripts.ask "What is the death date of the director of Citizen Kane?" --library --loop-mode gated --adaptive
+```
+
 ## Choosing whether to change an answer
 
 The [selector experiment](research/arbitration.md) kept the review model's
