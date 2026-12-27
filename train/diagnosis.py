@@ -3,6 +3,7 @@ from collections import defaultdict
 from datetime import date,timedelta
 import json
 from pathlib import Path
+import random
 
 import torch
 from torch import nn
@@ -55,8 +56,22 @@ def train(root):
     db = open_index(root/"library/typed.sqlite")
     labels = [k.value for k in Cause]
     splits = [[],[]]
+    rng = random.Random(804)
     try:
         for test,(claims,relation,draft,label) in examples(db,dates):
+            # Vary source count, unrelated relations and whether a wrong draft occurs in the text.
+            claims = list(claims)
+            if claims:
+                subject = claims[0].subject
+                if rng.random()<.5:
+                    claims = [c for c in claims if c.relation==relation]
+                for i in range(rng.randrange(5)):
+                    claims.append(Claim(subject,"unrelated",f"alternative {i}","D"))
+                if claims and rng.random()<.5:
+                    c = rng.choice(claims)
+                    claims.append(Claim(c.subject,c.relation,c.value,"extra"))
+            if label==Cause.REASONING and rng.random()<.5:
+                draft = "unmentioned candidate"
             splits[test].append((observations(claims,relation,draft),labels.index(label.value)))
     finally:
         db.close()
