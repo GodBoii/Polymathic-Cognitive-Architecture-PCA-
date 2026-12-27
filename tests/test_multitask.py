@@ -68,3 +68,12 @@ class MultitaskTests(unittest.TestCase):
             self.assertEqual(result["observations"],{"inspect":"observed"})
             inspect.assert_called_once()
             version.assert_not_called()
+
+    def test_failure_reaches_next_decision(self):
+        with patch("scripts.private_agent.next_action",return_value={"version":.9,"inspect":.1}) as policy,\
+             patch("scripts.private_agent.version",side_effect=OSError("local path")),\
+             patch("scripts.private_agent.inspect",return_value="counted"):
+            result = workspace(SimpleNamespace(),"git and project files",Path.cwd(),execute=True)
+            self.assertEqual(result["answer"],"counted")
+            self.assertEqual(result["failures"],{"version":"OSError"})
+            self.assertEqual(policy.call_args.args[2],["failed","inspect"])
