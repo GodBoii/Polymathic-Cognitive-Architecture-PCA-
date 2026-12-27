@@ -15,12 +15,15 @@ BEGIN = 8
 
 
 class MultitaskPCA(JointPCA):
-    def __init__(self,width,layers,entities,vocabulary):
+    def __init__(self,width,layers,entities,vocabulary,task_skip=False):
         super().__init__(width,layers)
         self.contrast = Contrast()
         self.matcher = MediaMatch(width)
         self.calendar = DateMemory(entities)
         self.task = nn.Linear(vocabulary+1,128)
+        self.task_skip = nn.Linear(vocabulary+1,len(ACTIONS),bias=False) if task_skip else None
+        if task_skip:
+            nn.init.zeros_(self.task_skip.weight)
         self.event = nn.Embedding(9,128)
         self.next_action = nn.Linear(128,len(ACTIONS))
         self.topics = nn.Linear(128,vocabulary)
@@ -42,7 +45,10 @@ class MultitaskPCA(JointPCA):
         for event in self.event(history).unbind(1):
             state = self.workspace.refine(event,state)
             predictions.append(self.next_action(state))
-        return torch.stack(predictions,1),self.topics(state)
+        logits = torch.stack(predictions,1)
+        if self.task_skip is not None:
+            logits = logits + self.task_skip(x)[:,None]
+        return logits,self.topics(state)
 
     def years(self,ids):
         x = self.calendar.entity(ids)
