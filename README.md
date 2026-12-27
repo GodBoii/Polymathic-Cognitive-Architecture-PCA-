@@ -1,5 +1,15 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Independent retrieval and tool planning
+
+[Failure analysis and local commands](research/library.md) · [Measurements](research/library_results.jsonl)
+
+The optional `--library` mode reads a separate offline encyclopedia.
+On 340 English questions it emitted five answers and matched one.
+Use `--strict` for structured lookups without experimental article guesses.
+The optional `--workspace` mode uses a separate local planner for
+read-only project checks. Neither mode uploads local training data.
+
 ## Candidate context and competing entities
 
 [Experiment and commands](research/contrast.md) · [Measurements](research/contrast_results.jsonl)
