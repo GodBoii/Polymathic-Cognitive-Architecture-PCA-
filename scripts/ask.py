@@ -17,16 +17,24 @@ def restore(model, path):
 
 
 def answer(question, context="", root=Path("train/runs"), language=None, model_only=False,
-           legacy=False, bundle=None, strict=False, library=False):
+           legacy=False, bundle=None, strict=False, library=False, adaptive=False,
+           loop_mode=None,loop_depth=None):
     if not question.strip() or (model_only and (context or language)):
         raise ValueError("Supply a question and choose either evidence or model-only mode")
     folder = root/"recovery"
+    compare_loops = loop_mode is not None or loop_depth is not None
+    if compare_loops and (not library or context or language or strict or legacy or model_only):
+        raise ValueError("Loop controls require a non-strict library question")
     if (bundle is not None or strict or library) and (legacy or model_only):
         raise ValueError("Choose either integrated or legacy inference")
     if not legacy and not model_only:
         from model_core.inference import Session, preferred_bundle
-        with Session(bundle or preferred_bundle(root),strict=strict,
+        with Session(bundle or preferred_bundle(root),strict=strict,adaptive=adaptive,
                      library=root/"library" if library else None) as session:
+            if compare_loops:
+                if session.loop is None:
+                    raise ValueError("Select a loop checkpoint with --bundle")
+                session.loop.configure(loop_mode or session.loop.mode,loop_depth)
             return session.answer(question,context,language)
     if model_only:
         sp = spm.SentencePieceProcessor(model_file=str(root/"omni-data/pieces.model"))
@@ -66,9 +74,18 @@ if __name__ == "__main__":
     parser.add_argument("--bundle", type=Path)
     parser.add_argument("--strict",action="store_true")
     parser.add_argument("--library",action="store_true")
+    parser.add_argument("--adaptive",action="store_true",help="Stop stable workspace and loop predictions early")
+    parser.add_argument("--loop-mode",choices=("single","direct","residual","gated"))
+    parser.add_argument("--loop-depth",type=int,choices=range(1,7))
     parser.add_argument("--workspace",action="store_true",help="Run the private read-only task planner")
     parser.add_argument("--unified",action="store_true",help="Use the private multitask checkpoint")
     args = parser.parse_args()
+    if args.loop_mode or args.loop_depth:
+        if not args.library or args.strict or args.workspace or args.language or args.context or args.unified:
+            parser.error("Use loop controls with a library question and the loop bundle")
+        args.bundle = args.bundle or Path("train/runs/private/loop.pt")
+    if args.adaptive and (args.legacy or args.model_only or args.workspace):
+        parser.error("Adaptive stopping requires integrated QA")
     torch.set_num_threads(2)
     if args.unified:
         if args.bundle or args.legacy or args.model_only:
@@ -90,4 +107,5 @@ if __name__ == "__main__":
         raise SystemExit(0)
     print(json.dumps(answer(args.question, args.context, language=args.language,
                             model_only=args.model_only,legacy=args.legacy,bundle=args.bundle,
-                            strict=args.strict,library=args.library), ensure_ascii=True))
+                            strict=args.strict,library=args.library,adaptive=args.adaptive,
+                            loop_mode=args.loop_mode,loop_depth=args.loop_depth), ensure_ascii=True))
