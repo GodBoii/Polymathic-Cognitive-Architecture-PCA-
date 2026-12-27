@@ -1,4 +1,5 @@
 """Cache answer alternatives from the extra articles for controlled split comparisons."""
+import argparse
 import json
 from pathlib import Path
 
@@ -33,12 +34,18 @@ def report(rows):
           exact_candidate=sum(any(t["answer"]==a for t in v) for _,a,v in rows))),flush=True)
 
 
-def run(root):
+def run(root,include_simple=False):
     torch.set_num_threads(2)
     db = open_index(root/"library/english.sqlite")
     try:
         with Session(root/"private/discovery.pt",device="cuda") as session:
             for part in (1,2,0):
+                if include_simple:
+                    from train.evidence_rank import predict
+                    base = predict(session,root,part,depth=5)
+                    target = root/f"private/spans{part}.pt"
+                    torch.save(base,target.with_suffix(".tmp"))
+                    target.with_suffix(".tmp").replace(target)
                 rows = list(questions(root,session.sp,part))[:1600]
                 result = generate(session,db,rows)
                 report(result)
@@ -50,4 +57,6 @@ def run(root):
 
 
 if __name__=="__main__":
-    run(Path("train/runs"))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--include-simple",action="store_true")
+    run(Path("train/runs"),parser.parse_args().include_simple)
