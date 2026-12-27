@@ -17,15 +17,16 @@ def restore(model, path):
 
 
 def answer(question, context="", root=Path("train/runs"), language=None, model_only=False,
-           legacy=False, bundle=None, strict=False):
+           legacy=False, bundle=None, strict=False, library=False):
     if not question.strip() or (model_only and (context or language)):
         raise ValueError("Supply a question and choose either evidence or model-only mode")
     folder = root/"recovery"
-    if (bundle is not None or strict) and (legacy or model_only):
+    if (bundle is not None or strict or library) and (legacy or model_only):
         raise ValueError("Choose either integrated or legacy inference")
     if not legacy and not model_only:
         from model_core.inference import Session, preferred_bundle
-        with Session(bundle or preferred_bundle(root),strict=strict) as session:
+        with Session(bundle or preferred_bundle(root),strict=strict,
+                     library=root/"library" if library else None) as session:
             return session.answer(question,context,language)
     if model_only:
         sp = spm.SentencePieceProcessor(model_file=str(root/"omni-data/pieces.model"))
@@ -64,8 +65,16 @@ if __name__ == "__main__":
     parser.add_argument("--legacy", action="store_true")
     parser.add_argument("--bundle", type=Path)
     parser.add_argument("--strict",action="store_true")
+    parser.add_argument("--library",action="store_true")
+    parser.add_argument("--workspace",action="store_true",help="Run the private read-only task planner")
     args = parser.parse_args()
     torch.set_num_threads(2)
+    if args.workspace:
+        if args.library or args.model_only or args.legacy or args.context or args.bundle or args.language or args.strict:
+            parser.error("Workspace questions use the local planner alone")
+        from scripts.local_planner import run
+        print(json.dumps(run(args.question,Path.cwd(),execute=True)))
+        raise SystemExit(0)
     print(json.dumps(answer(args.question, args.context, language=args.language,
                             model_only=args.model_only,legacy=args.legacy,bundle=args.bundle,
-                            strict=args.strict), ensure_ascii=True))
+                            strict=args.strict,library=args.library), ensure_ascii=True))
