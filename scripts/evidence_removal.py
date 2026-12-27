@@ -7,10 +7,11 @@ import torch
 
 from data_pipeline.evidence import normalize
 from model_core.revision import reconsider,revise
+from model_core.arbitration import arbitrate
 from scripts.recheck_spans import rows
 
 
-def audit(folder):
+def audit(folder,selector=None):
     heads = [torch.load(folder/(name+".pt"),weights_only=True)
              for name in ("competition","abstain","revision")]
     more = torch.load(folder/"recheck2.pt",weights_only=True)
@@ -27,6 +28,9 @@ def audit(folder):
             return [r for r in items if r["doc"]["source"] not in blocked]
         first,options,x = reconsider(q,exclude(base),exclude(new),*heads[:2])
         after = revise(first,options,x,heads[2])
+        if selector is not None:
+            chosen = arbitrate(q,first,options,x,exclude(base)+exclude(new),heads[2],selector)
+            result["selector_emitted"] += bool(chosen.bounds)
         result["groups"] += 1
         result["first_emitted"] += bool(first.bounds)
         result["final_emitted"] += bool(after.bounds)
