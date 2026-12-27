@@ -30,7 +30,7 @@ def run(root):
     def hits(batch,target):
         return int((motion(batch)@weights).argmax(1).eq(target).sum())
     print(json.dumps(dict(real=hits(frames,labels),n=len(labels))))
-    for name in ("pca","specialized","discovery","relations"):
+    for name in ("pca","specialized","discovery","relations","motion","linked"):
         path = root/f"private/{name}.pt"
         if not path.exists():
             continue
