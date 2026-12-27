@@ -57,9 +57,27 @@ class TransitionCorrection(nn.Module):
         return self.pairs(9*previous+h)+task.gather(1,category[...,None].expand(-1,-1,len(ACTIONS)))
 
 
+class ActionDuration(nn.Module):
+    """Learn when to switch tasks given the current streak and original task."""
+    def __init__(self,width):
+        super().__init__()
+        self.duration = nn.Embedding(9*6,len(ACTIONS))
+        self.intent = nn.Linear(width,9*len(ACTIONS),bias=False)
+        nn.init.zeros_(self.duration.weight)
+        nn.init.zeros_(self.intent.weight)
+
+    def forward(self,x,h):
+        steps = torch.arange(h.size(1),device=h.device)[None]
+        changed = h.ne(F.pad(h[:,:-1],(1,0),value=-1))
+        start = (steps*changed).cummax(1).values
+        bucket = (steps-start).clamp_max(5)
+        conditioned = self.intent(x).view(len(x),9,-1)
+        return self.duration(6*h+bucket)+conditioned.gather(1,h[...,None].expand(-1,-1,len(ACTIONS)))
+
+
 class MultitaskPCA(JointPCA):
     def __init__(self,width,layers,entities,vocabulary,task_skip=False,action_context=False,ordinal=False,
-                 transitions=False):
+                 transitions=False,duration=False):
         super().__init__(width,layers)
         self.contrast = Contrast()
         self.matcher = MediaMatch(width)
@@ -71,6 +89,7 @@ class MultitaskPCA(JointPCA):
             nn.init.zeros_(self.task_skip.weight)
         self.action_context = ActionContext(vocabulary+1) if action_context else None
         self.transitions = TransitionCorrection(vocabulary+1) if transitions else None
+        self.duration = ActionDuration(vocabulary+1) if duration else None
         self.event = nn.Embedding(9,128)
         self.next_action = nn.Linear(128,len(ACTIONS))
         self.topics = nn.Linear(128,vocabulary)
@@ -99,6 +118,8 @@ class MultitaskPCA(JointPCA):
             logits = logits + self.action_context(x,history)
         if self.transitions is not None:
             logits = logits + self.transitions(x,history)
+        if self.duration is not None:
+            logits = logits + self.duration(x,history)
         return logits,self.topics(state)
 
     def years(self,ids):
