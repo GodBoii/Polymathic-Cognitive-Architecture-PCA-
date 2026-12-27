@@ -33,14 +33,25 @@ class Session:
     def __init__(self,path=Path("train/runs/integrated/pca.pt"),device="cpu",strict=False,adaptive=False,
                  library=None):
         state = torch.load(path,map_location="cpu",weights_only=True)
-        if state["version"] not in (1,2) or hashlib.sha256(state["database"]).hexdigest()!=state["evidence"]:
+        if state["version"] not in (1,2,3) or hashlib.sha256(state["database"]).hexdigest()!=state["evidence"]:
             raise ValueError("Wrong bundle version or corrupted evidence")
-        joint = state["version"]==2
-        self.model = (JointPCA if joint else IntegratedPCA)(**state["config"])
+        joint = state["version"]>=2
+        self.multitask = state["version"]==3
+        self.graph = None
+        if state.get("edges"):
+            from model_core.fact_graph import FactGraph
+            self.graph = FactGraph(state["edges"])
+        if self.multitask:
+            from model_core.multitask import MultitaskPCA
+            self.model = MultitaskPCA(**state["config"])
+            self.schema = state["schema"]
+        else:
+            self.model = (JointPCA if joint else IntegratedPCA)(**state["config"])
         self.model.load_state_dict(state["model"])
         if "contrast" in state:
-            self.model.contrast = Contrast()
-            self.model.contrast.load_state_dict(state["contrast"]["weights"])
+            if not self.multitask:
+                self.model.contrast = Contrast()
+                self.model.contrast.load_state_dict(state["contrast"]["weights"])
             self.contrast_scale = state["contrast"]["scale"]
         self.retrieval_threshold = state.get("strict_threshold") if joint else None
         self.power = 1.
@@ -49,7 +60,7 @@ class Session:
             self.model.fusion = (alpha,beta)
             self.power = 1. if strict else power
         self.reference = Reference(state["reference"]) if joint else None
-        if joint:
+        if joint and not self.multitask:
             self.model.matcher = MediaMatch(state["config"]["width"])
             self.model.matcher.load_state_dict(state["matcher"])
         if strict:
@@ -69,11 +80,16 @@ class Session:
             from model_core.library import open_index
             from data_pipeline.omni_fetch import checksum
             library = Path(library)
-            self.ranker = torch.load(library/"ranker.pt",map_location="cpu",weights_only=True)
-            if checksum(Path(path))!=self.ranker["parent"]:
-                raise ValueError("The encyclopedia ranker requires its matching reader")
+            if self.multitask:
+                from model_core.timeline import Timeline
+                self.timeline = Timeline.shared(state["dates"],self.model)
+                self.library_threshold = state["library_threshold"]
+            else:
+                self.ranker = torch.load(library/"ranker.pt",map_location="cpu",weights_only=True)
+                if checksum(Path(path))!=self.ranker["parent"]:
+                    raise ValueError("The encyclopedia ranker requires its matching reader")
             self.library = open_index(library/"encyclopedia.sqlite")
-            if (library/"dates.pt").is_file():
+            if not self.multitask and (library/"dates.pt").is_file():
                 from model_core.timeline import Timeline
                 self.timeline = Timeline(library/"dates.pt")
 
@@ -111,6 +127,10 @@ class Session:
                 fact = self.reference.plan(question)
                 if fact:
                     return fact
+            if self.graph and not language:
+                linked = self.graph.plan(question)
+                if linked:
+                    return linked
             record = lookup(self.db,question,language)
             if self.library is not None and not language and not (record and "answer" in record):
                 return self.research(question)
@@ -170,12 +190,21 @@ class Session:
         if self.strict:
             return Verdict("library","local index","",None,len(docs),"no structured evidence")
         proposals = read(self,[(question,d) for d in docs]) if docs else []
+        if self.multitask:
+            from model_core.evidence_rank import choose_scored,evidence_features
+            scores = []
+            if proposals:
+                ids = self.sp.encode("Question: "+question+"\nAnswer:",add_bos=True)
+                prompt = torch.tensor([ids],device=self.device).expand(len(proposals),-1)
+                features = evidence_features(question,proposals).to(self.device)
+                scores = self.model.support_scores(prompt,features).sigmoid().tolist()
+            return choose_scored(question,proposals,scores,self.library_threshold)
         return choose(question,proposals,self.ranker,self.ranker["threshold"])
 
     def answer(self,question,context="",language=None):
         plan = self.plan(question,context,language)
         result = plan.render()
-        if plan.method in ("reader","library","biography","chronology","timeline"):
+        if plan.method in ("reader","library","biography","chronology","timeline","graph"):
             result["context"] = plan.evidence
         if plan.method=="library" and plan.bounds:
             result["warning"] = "Experimental extraction. Check the linked source and passage."
@@ -234,7 +263,8 @@ class Session:
         original = self.recognize(kind,media)["answer"]
         states,_ = observe(self.model.core,kind,media.to(self.device).float()[None])
         bank = queries(self.model,self.sp,kind)
-        scores = self.model.matcher(kind,states,bank)[0]
+        match = self.model.match_media if self.multitask else self.model.matcher
+        scores = match(kind,states,bank)[0]
         label = LABELS[kind][int(scores.argmax())]
         agreed = label in original if isinstance(original,list) else label==original
         return dict(answer=label if agreed else None,recognition=original,match=label,agreement=agreed)
