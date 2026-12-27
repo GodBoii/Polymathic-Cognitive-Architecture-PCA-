@@ -3,6 +3,7 @@ import argparse
 import json
 from pathlib import Path
 import re
+import subprocess
 
 import torch
 
@@ -29,7 +30,7 @@ def next_action(session,task,events):
 
 
 def workspace(session,task,root,events=(),execute=False):
-    report = dict(predictions=next_action(session,task,events),observations={},answer=None)
+    report = dict(predictions=next_action(session,task,events),observations={},failures={},answer=None)
     if not execute:
         return report
     words = set(re.findall("[a-z]+",task.lower()))
@@ -42,8 +43,13 @@ def workspace(session,task,root,events=(),execute=False):
         probabilities = next_action(session,task,history)
         operation = max(sorted(options),key=probabilities.get)
         options.remove(operation)
-        report["observations"][operation] = permitted[operation][0](root)
-        history.append(operation)
+        try:
+            report["observations"][operation] = permitted[operation][0](root)
+        except (OSError,subprocess.SubprocessError) as exc:
+            report["failures"][operation] = type(exc).__name__
+            history.append("failed")
+        else:
+            history.append(operation)
     report["answer"] = " ".join(report["observations"].values()) or None
     report["after"] = next_action(session,task,history)
     return report
