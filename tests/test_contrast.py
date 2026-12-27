@@ -2,7 +2,7 @@ import unittest
 
 import torch
 
-from model_core.contrast import Contrast,adjust,describe
+from model_core.contrast import Contrast,adjust,describe,eligible
 from model_core.reader import words
 
 
@@ -33,4 +33,17 @@ class ContrastTests(unittest.TestCase):
             output = adjust(trace,Contrast().eval(),.5,text,"What?",pairs)
             self.assertEqual(output[0][0].argmax().item(),0)
             self.assertTrue(torch.isfinite(output[0][0]).all())
-            self.assertIs(output[0][1],trace[0][1])
+            self.assertEqual(float(output[0][1][0,0]),0)
+
+    def test_sentence_spill_and_wrong_subject(self):
+        p = "Ada was born in Lima. Mira was born in Oslo."
+        self.assertEqual(eligible(p,"Where was Ada born?",[[4,4],[4,6],[10,10]]),
+                         [True,False,False])
+        self.assertEqual(eligible("St. Louis","Which city?",[[0,2]]),[True])
+
+    def test_no_permitted_candidate_abstains(self):
+        from model_core.workspace import decision
+        trace = [(torch.ones(1,1),torch.ones(1,1),torch.ones(1))]
+        out = adjust(trace,Contrast().eval(),1.,"Ada worked in Lima.","Where was Ada born?",
+                     torch.tensor([[[3,3]]]))
+        self.assertEqual(float(decision(out,.1)[1]),0)
