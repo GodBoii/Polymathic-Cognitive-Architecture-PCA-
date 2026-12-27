@@ -36,10 +36,11 @@ if __name__=="__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--parent",choices=("linked","review"),default="review")
     parser.add_argument("--transfer",action="store_true")
+    parser.add_argument("--model",choices=("selective","verified_choice"),default="selective")
     args = parser.parse_args()
     root = Path("train/runs")
     torch.set_num_threads(2)
     with (Session(root/f"private/{args.parent}.pt",device="cuda",library=root/"library") as old,
-          Session(root/"private/selective.pt",device="cuda",library=root/"library") as new):
+          Session(root/f"private/{args.model}.pt",device="cuda",library=root/"library") as new):
         result = transfer(root,old,new) if args.transfer else evaluate(old,new,questions(root,new.sp,2))
         print(json.dumps(result),flush=True)
