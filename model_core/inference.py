@@ -75,7 +75,7 @@ class Session:
         self.db.deserialize(state["database"])
         self.db.execute("PRAGMA query_only=ON")
         self.library = None
-        self.english = self.typed = None
+        self.english = self.typed = self.archive = None
         self.competition = state.get("competition")
         self.timeline = None
         self.strict = strict
@@ -95,6 +95,10 @@ class Session:
             if self.competition and not strict:
                 self.english = open_index(library/"english.sqlite")
                 self.typed = open_index(library/"typed.sqlite")
+                if "linker" in state:
+                    from model_core.acquisition import Archive
+                    self.abstain = state["abstain"]
+                    self.archive = Archive(library,state["linker"])
             if self.graph and state.get("place_links") and not strict:
                 from data_pipeline.place_memory import acquire
                 links = frozenset(state["place_links"])
@@ -106,7 +110,7 @@ class Session:
     def close(self):
         if self.library is not None:
             self.library.close()
-        for index in (self.english,self.typed):
+        for index in (self.english,self.typed,self.archive):
             if index is not None:
                 index.close()
         self.db.close()
@@ -136,6 +140,10 @@ class Session:
         if context:
             source = "user"
         else:
+            if self.archive is not None and not language:
+                import re
+                if re.search(r"\b(current|currently|latest|today|right now|as of now)\b",question,re.I):
+                    return Verdict("linked","offline indexes","",None,0,"historical sources cannot verify current facts")
             if self.reference and not language:
                 fact = self.reference.plan(question)
                 if fact:
@@ -195,6 +203,11 @@ class Session:
         from model_core.library import retrieve
         from model_core.researcher import read,usable
         from model_core.evidence_rank import choose
+        if self.archive is not None:
+            from model_core.linked_dates import plan as linked_dates
+            date_result = linked_dates(self,question)
+            if date_result:
+                return date_result
         checked = self.timeline.plan(self.library,question) if self.timeline else None
         checked = checked or dated_fact(self.library,question)
         if checked:
@@ -218,7 +231,13 @@ class Session:
         if self.english is not None:
             from model_core.competition import judge
             docs += usable(question,retrieve(self.english,question))
+            if self.archive is not None:
+                docs += self.archive.expand(question,docs)
             groups = read(self,[(question,d) for d in docs],depth=5) if docs else []
+            if self.archive is not None:
+                from model_core.abstention import candidates,decide
+                rows,x = candidates(question,[row for group in groups for row in group],self.competition)
+                return decide(rows,x,self.abstain)
             return judge(question,[row for group in groups for row in group],self.competition)
         if self.verifier and docs:
             from model_core.hypotheses import verify
@@ -239,7 +258,7 @@ class Session:
     def answer(self,question,context="",language=None):
         plan = self.plan(question,context,language)
         result = plan.render()
-        if plan.method in ("reader","library","biography","chronology","timeline","graph","predicate"):
+        if plan.method in ("reader","library","biography","chronology","timeline","graph","predicate","linked"):
             result["context"] = plan.evidence
         if plan.method=="predicate" and plan.bounds:
             result["warning"] = "Historical DBpedia snapshot. Check the linked records."
