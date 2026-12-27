@@ -44,8 +44,12 @@ def choose(question,proposals,weights,threshold):
         return Verdict("library","local index","",None,0,"no relevant documents")
     x = evidence_features(question,proposals)
     scores = ((x @ weights["coef"])+weights["bias"]).sigmoid().tolist()
+    return choose_scored(question,proposals,scores,threshold)
+
+
+def choose_scored(question,proposals,scores,threshold):
     candidates = {}
-    for score,row in zip(scores,proposals):
+    for score,row in zip(scores,proposals,strict=True):
         key = normalize(row["answer"])
         if not row["allowed"] or key in normalize(question):
             continue
