@@ -13,7 +13,7 @@ from model_core.workspace import decision
 from train.joint import prepare
 
 
-def sample(root,second=False):
+def sample(root,second=False,fresh=False):
     path = fetch("https://rajpurkar.github.io/SQuAD-explorer/dataset/dev-v1.1.json",
                  root/"joint/dev-v1.1.json","95aa6a52d5d6a735563366753ca50492a658031da74f301ac5238b03966972c9")
     seen = set()
@@ -30,9 +30,14 @@ def sample(root,second=False):
                 if q["question"] not in seen and len(words(q["question"]))<=32:
                     rows.append((p["context"],q["question"],{a["text"] for a in q["answers"]}))
     chosen = random.Random(719).sample(rows,1024)
-    if second:
+    if second or fresh:
         used = {q for _,q,_ in chosen}
-        return random.Random(113).sample([r for r in rows if r[1] not in used],1024)
+        other = random.Random(113).sample([r for r in rows if r[1] not in used],1024)
+        if fresh:
+            used.update(q for _,q,_ in other)
+            passages = {p for p,_,_ in chosen+other}
+            return random.Random(680).sample([r for r in rows if r[1] not in used and r[0] not in passages],1024)
+        return other
     return chosen
 
 
@@ -44,8 +49,12 @@ def evaluate(session,rows):
         chunk = rows[i:i+32]
         x,q,p,_,_ = prepare([(text,question,None) for text,question,_ in chunk],session.sp,session.device)
         trace,indices = session.model(x,q,p)
-        winner,confidence = decision(trace,session.power)
         valid = trace[-1][0].gt(-1000).tolist()
+        if hasattr(session.model,"contrast"):
+            from model_core.contrast import adjust_batch
+            trace = adjust_batch(trace,session.model.contrast,session.contrast_scale,
+                                 [(text,q) for text,q,_ in chunk],indices)
+        winner,confidence = decision(trace,session.power)
         for (text,question,answers),pairs,w,score,mask in zip(
                 chunk,indices.tolist(),winner.tolist(),confidence.tolist(),valid):
             tokens = words(text)
