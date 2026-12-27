@@ -34,9 +34,9 @@ def transfer(root,old,new):
 
 if __name__=="__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--parent",choices=("linked","review"),default="review")
+    parser.add_argument("--parent",choices=("linked","review","verified_choice"),default="review")
     parser.add_argument("--transfer",action="store_true")
-    parser.add_argument("--model",choices=("selective","verified_choice"),default="selective")
+    parser.add_argument("--model",choices=("selective","verified_choice","loop"),default="selective")
     args = parser.parse_args()
     root = Path("train/runs")
     torch.set_num_threads(2)
