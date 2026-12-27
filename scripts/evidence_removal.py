@@ -1,4 +1,5 @@
 """Delete answer-bearing URLs from the cached search results before recomputing all features."""
+import argparse
 from collections import Counter
 import json
 from pathlib import Path
@@ -40,5 +41,13 @@ def audit(folder,selector=None):
 
 
 if __name__=="__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--model",choices=("selective","verified_choice"))
+    args = parser.parse_args()
     torch.set_num_threads(2)
-    print(json.dumps(audit(Path("train/runs/private"))))
+    folder = Path("train/runs/private")
+    head = None
+    if args.model:
+        head = torch.load(folder/(args.model+".pt"),map_location="cpu",
+                          mmap=True,weights_only=True)["arbitration"]
+    print(json.dumps(audit(folder,head)))
