@@ -9,7 +9,7 @@ from data_pipeline.evidence import normalize
 from model_core.diagnosis import Cause,reviewed
 from model_core.library import terms
 from model_core.reasoning import Verdict
-from model_core.revision import EXTRA_SUPPORT
+from model_core.revision import EXTRA_SUPPORT,revise
 
 
 def article_id(url):
@@ -92,6 +92,8 @@ def select(first,rows,x,features,old,head):
 
 
 def arbitrate(q,first,rows,x,items,revision,head):
+    if head.get("anchor")=="review":
+        first = revise(first,rows,x,revision)
     if not rows or not x[:,EXTRA_SUPPORT].bool().any():
         return reviewed(first,first,Cause.SUPPORTED if first.bounds else Cause.MISSING,
                         "no new eligible evidence")
