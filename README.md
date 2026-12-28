@@ -1,5 +1,21 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Native offline question answering
+
+[Training, acquisition, evaluation and local setup](research/native_qa.md)
+
+This experimental route uses PCA's local recurrent reader, a retriever
+trained from scratch, full Wikipedia articles and source-linked reasoning
+paths. It runs without external pretrained models. On the reused 340-question
+MKQA set the conservative setting matched 8 of 13 attempts. Wider mode
+matched 19 of 65. Transfer to new articles remains weak.
+
+```powershell
+$py = '.\lrm-matrix\Scripts\python.exe'
+& $py -m scripts.native_qa "What year was the director of 10,000 BC (film) born?"
+& $py -m scripts.native_qa --wider "when did abba win the eurovision song contest"
+```
+
 ## Experimental paired reader
 
 [Failure audit, training, controls and setup](research/plateau.md)
