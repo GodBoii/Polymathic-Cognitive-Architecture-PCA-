@@ -14,7 +14,9 @@ from model_core.researcher import read, usable
 from model_core.second_read import Expert
 
 
-def eligible(result):
+def eligible(result,review=False):
+    if review and result.get("method")=="library" and "operations" in result and result["answer"]:
+        return True
     return result["answer"] is None and result["decision"] in {
         "no reliable winner", "insufficient or competing evidence", "no eligible evidence"}
 
@@ -27,8 +29,8 @@ class Paired:
         self.expert = Expert(root/"distil",device)
 
     @torch.inference_mode()
-    def retry(self,session,q,base):
-        if not eligible(base):
+    def retry(self,session,q,base,review=False):
+        if not eligible(base,review):
             return base
         docs = usable(q,retrieve(session.library,q))+usable(q,retrieve(session.english,q))
         docs += session.archive.expand(q,docs)
@@ -52,6 +54,7 @@ class Paired:
         return dict(answer=best["answer"],method="paired",source=best["source"],
                     span=best["bounds"],context=best["context"],score=best["score"],
                     decision="experimental extractive fallback",previous=base["decision"],
+                    original_answer=base["answer"],
                     warning="Check this historical passage. Readers can agree on an incorrect answer.")
 
 
