@@ -1,5 +1,18 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Free-text relation programs
+
+[Training, evaluation and limits](research/natural.md)
+
+The local natural checkpoint ranks one- and two-edge graph paths and
+learns whether to stop, expand article titles or search article bodies.
+It remains experimental. Only one of 29 eligible two-step questions
+received a matching accepted program on the filtered LC-QuAD test.
+
+```powershell
+python -m scripts.ask "Who did the editing on Citizen Kane?" --library --search-policy learned
+```
+
 ## Staged reasoning and learned search decisions
 
 [Training, controls and limitations](research/staged_reasoning.md)
