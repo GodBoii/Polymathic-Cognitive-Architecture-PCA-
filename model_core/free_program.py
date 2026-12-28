@@ -58,7 +58,7 @@ def neighbors(db,name,reverse=False,limit=96):
     return sorted({(s,"^"+k if reverse else k,b) for s,k,b in values})
 
 
-def programs(db,name,words,hints=()):
+def programs(db,name,words,hints=(),explore=False):
     """Bound fan-out and preserve competing values instead of truncating a large relation."""
     first = neighbors(db,name)+neighbors(db,name,True)
     by_kind = defaultdict(set)
@@ -66,10 +66,15 @@ def programs(db,name,words,hints=()):
         by_kind[k].add((s,b))
     query = set(map(stem,words))
     paths = {}
+    budget = 20
     for k,links in by_kind.items():
         paths[(k,)] = [(a,b) for a,b in sorted(links)]
-        if len(links)>4 or not (query.intersection(pieces(k)) or k in hints):
+        if len(links)>4:
             continue
+        if not (query.intersection(pieces(k)) or k in hints):
+            if not explore or budget<len(links):
+                continue
+            budget -= len(links)
         for a,b in sorted(links):
             for title,r,obj in neighbors(db,b)+neighbors(db,b,True):
                 if title!=b or obj==a or k.lstrip("^")==r.lstrip("^"):
@@ -137,11 +142,11 @@ def incomplete(question,name,path,phrases):
     return bool(required-{k.lstrip("^") for k in path})
 
 
-def proposals(db,question,lexicon,phrases=None):
+def proposals(db,question,lexicon,phrases=None,explore=False):
     results = []
     for name,masked in mentions(db,question):
         hints = relation_hints(masked,phrases or {})
-        for path,links in programs(db,name,masked,hints).items():
+        for path,links in programs(db,name,masked,hints,explore).items():
             features = vector(masked,path,lexicon)
             if phrases is not None:
                 present = {k.lstrip("^") for k in path}
@@ -165,8 +170,8 @@ class FreeProgram:
         self.db.close()
 
     @torch.inference_mode()
-    def predict(self,question):
-        options = proposals(self.db,question,self.lexicon,self.phrases)
+    def predict(self,question,explore=False):
+        options = proposals(self.db,question,self.lexicon,self.phrases,explore)
         if not options:
             return None
         x = torch.tensor([r[3] for r in options],dtype=torch.float32)
@@ -175,12 +180,12 @@ class FreeProgram:
         name,path,links,_ = options[int(index)]
         return name,path,links,float(score)
 
-    def plan(self,question):
+    def plan(self,question,explore=False):
         words = tokens(question)
         if any(w in {"not","except","never","current","currently","latest","now","today","count","many"}
                for w in words):
             return None
-        prediction = self.predict(question)
+        prediction = self.predict(question,explore)
         if not prediction:
             return None
         name,path,links,score = prediction
