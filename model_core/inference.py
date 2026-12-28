@@ -76,6 +76,7 @@ class Session:
         self.db.execute("PRAGMA query_only=ON")
         self.search = None
         self.operations = None
+        self.natural = self.choice = None
         self.force_review = False
         self.loop = None
         self.diagnosis = state.get("diagnosis")
@@ -120,6 +121,14 @@ class Session:
                         self.budget_settings = state["operations"]["settings"]
                         self.cautious_settings = state["operations"]["conservative"]
                         self.stop_settings = self.cautious_settings
+                        if "natural" in state:
+                            from model_core.free_program import FreeProgram
+                            from model_core.operation_choice import Policy
+                            self.natural = FreeProgram(library,state["natural"])
+                            self.choice = Policy()
+                            self.choice.load_state_dict(state["choice"]["weights"])
+                            self.choice.eval()
+                            self.search_penalty = state["choice"]["cost"]
             if self.graph and state.get("place_links") and not strict:
                 from data_pipeline.place_memory import acquire
                 links = frozenset(state["place_links"])
@@ -131,7 +140,7 @@ class Session:
     def close(self):
         if self.library is not None:
             self.library.close()
-        for index in (self.english,self.typed,self.archive,self.search,self.loop):
+        for index in (self.english,self.typed,self.archive,self.search,self.loop,self.natural):
             if index is not None:
                 index.close()
         self.db.close()
@@ -273,12 +282,19 @@ class Session:
                 return Verdict("predicate","offline sources","",None,2,"competing article and structured credits")
             if linked or prose:
                 return linked or prose
+        if self.natural is not None:
+            inferred = self.natural.plan(question)
+            if inferred:
+                return inferred
         docs = usable(question,retrieve(self.library,question))
         if self.strict:
             return Verdict("library","local index","",None,len(docs),"no structured evidence")
         if self.english is not None:
             from model_core.competition import judge
             docs += usable(question,retrieve(self.english,question))
+            if self.choice is not None and not self.force_review:
+                from model_core.operation_choice import search as choose_operation
+                return choose_operation(self,question,docs)
             if self.operations is not None:
                 from model_core.staged import search
                 return search(self,question,docs)
@@ -321,9 +337,9 @@ class Session:
     def answer(self,question,context="",language=None):
         plan = self.plan(question,context,language)
         result = plan.render()
-        if plan.method in ("reader","library","biography","chronology","timeline","graph","predicate","linked","loop"):
+        if plan.method in ("reader","library","biography","chronology","timeline","graph","predicate","linked","loop","natural"):
             result["context"] = plan.evidence
-        if plan.method in ("predicate","loop") and plan.bounds:
+        if plan.method in ("predicate","loop","natural") and plan.bounds:
             result["warning"] = "Historical DBpedia snapshot. Check the linked records."
         if plan.method=="library" and plan.bounds:
             result["warning"] = "Experimental extraction. Check the linked source and passage."
