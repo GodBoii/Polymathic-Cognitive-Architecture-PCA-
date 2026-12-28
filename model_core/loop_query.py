@@ -18,9 +18,14 @@ from train.date_memory import DateMemory
 class LoopResult(Verdict):
     passes: int = 0
     program: tuple = ()
+    operations: tuple = ()
+    facts: tuple = ()
 
     def render(self):
-        return dict(super().render(),encoder_passes=self.passes,program=list(self.program))
+        output = dict(super().render(),encoder_passes=self.passes,program=list(self.program))
+        if self.operations:
+            output["program_operations"] = list(self.operations)
+        return output
 
 
 def decode(logits,minimum=.75):
@@ -43,12 +48,12 @@ def records(typed,dates,title):
 
 
 def follow(typed,dates,walker,title,path,passes,recall=None):
-    proof,sources = [],[]
+    proof,sources,facts = [],[],[]
     def answer(value,reason):
         text = "\n".join(proof)
         bounds = (len(text)-len(value),len(text)) if value else None
         return LoopResult("loop"," | ".join(sources) or "offline indexes",text,bounds,
-                          len(proof),reason,None,passes,path)
+                          len(proof),reason,None,passes,path,facts=tuple(facts))
     visited = set()
     for step,kind in enumerate(path):
         rows = set(records(typed,dates,title))
@@ -82,6 +87,7 @@ def follow(typed,dates,walker,title,path,passes,recall=None):
             return answer(None,"transition did not verify")
         title = values[int(index)-2]
         proof.append(f"{subject} [{kind}] {title}")
+        facts.append((subject,kind,title))
         sources.append("https://dbpedia.org/resource/"+quote(subject.replace(" ","_"),safe="()"))
     return answer(title,"verified historical statements")
 
@@ -100,6 +106,12 @@ class LoopQuery:
         self.walker.load_state_dict(state["edges"])
         self.walker.eval()
         self.mode,self.depth = state["mode"],state["depth"]
+        self.stages = None
+        if "stages" in state:
+            from model_core.program_stages import ProgramStages
+            self.stages = ProgramStages(core.cfg.d_model,len(LABELS))
+            self.stages.load_state_dict(state["stages"])
+            self.stages.to(self.device).eval()
         self.timeline = timeline
         memory = state["years"]
         self.ids = {name:i for i,name in enumerate(memory["names"])}
@@ -116,6 +128,7 @@ class LoopQuery:
             raise ValueError("Invalid loop variant or pass count")
         mode,trained = choices[variant]
         self.reader.load_state_dict(self.variants[f"{mode}{trained}"])
+        self.stages = None
         self.mode,self.depth = mode,trained if depth is None else depth
 
     @torch.inference_mode()
@@ -138,6 +151,22 @@ class LoopQuery:
         if not parsed:
             return None
         title,ids = parsed
+        if self.stages is not None:
+            from dataclasses import replace
+            from model_core.program_stages import program_ids
+            out = self.stages(self.blocks,self.reader,ids[None].to(self.device),adaptive=adaptive)
+            passes = 1+int("binding" in out)+int("valid" in out)
+            actions = ("identify goal","bind relations","verify steps")[:passes]
+            values = program_ids(out)[0].tolist()
+            count = int(out["count"].argmax())+1
+            goal = int(out["goal"].argmax())
+            path = tuple(LABELS[i] for i in values[:count])
+            if (any(values[count:]) or values[count-1]!=goal or not all(k in NAMES for k in path)
+                    or out["count"].softmax(-1).max()<.75 or out["goal"].softmax(-1).max()<.75):
+                return LoopResult("loop","offline indexes","",None,0,"inconsistent relation program",
+                                  None,passes,(),actions)
+            result = follow(typed,self.dates,self.walker,title,path,passes,self.recall)
+            return replace(result,operations=actions)
         trace = self.reader(self.blocks,ids[None].to(self.device),self.mode,self.depth,adaptive)
         path = decode(trace[-1][0])
         passes = len(trace) if adaptive else self.depth
