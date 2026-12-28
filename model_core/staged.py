@@ -61,20 +61,30 @@ class StagedResult(Verdict):
     operations: tuple = ()
     passages: int = 0
     stopped: str = ""
+    diagnosis: str | None = None
+    action: str | None = None
+    initial_answer: str | None = None
 
     def render(self):
-        return dict(super().render(),operations=list(self.operations),
-                    passages_read=self.passages,stop_reason=self.stopped)
+        result = dict(super().render(),operations=list(self.operations),
+                      passages_read=self.passages,stop_reason=self.stopped)
+        if self.diagnosis:
+            result.update(diagnosis=self.diagnosis,action=self.action,initial_answer=self.initial_answer,
+                          changed=self.initial_answer!=result["answer"])
+        return result
 
 
+@torch.inference_mode()
 def control(policy,blocks,settings,observe,force=False):
     """Only call the next evidence supplier after choosing to continue."""
     device = next(policy.parameters()).device
     memory = None
     passages = 0
     def finish(verdict,n,reason):
+        review = verdict.render()
         return StagedResult(verdict.method,verdict.source,verdict.evidence,verdict.bounds,
-                            verdict.steps,verdict.reason,verdict.score,STAGES[:n],passages,reason)
+                            verdict.steps,verdict.reason,verdict.score,STAGES[:n],passages,reason,
+                            review.get("diagnosis"),review.get("action"),review.get("initial_answer"))
     for i in range(3):
         step,count = observe(i)
         passages += count
