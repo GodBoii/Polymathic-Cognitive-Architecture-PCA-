@@ -32,6 +32,9 @@ def claims(title,body):
                 died = parse(pair[2]) if pair[2] else None
             except ValueError:
                 return
+            # Both local Wikipedia snapshots are from November 2023.
+            if born.isoformat()>"2023-11-01" or (died and died.isoformat()>"2023-11-01"):
+                return
             if died and (died<born or died.year-born.year>125):
                 return
             yield "birth_year",str(born.year),text[:pair.end()]
@@ -51,6 +54,7 @@ def claims(title,body):
 
 
 def build(root):
+    (root/"native").mkdir(exist_ok=True)
     folder = root/"library"
     files = [(folder/"simple.parquet",SHA)]
     files.extend((folder/f"english{i}.parquet",digest) for i,digest in enumerate(SHARDS))
