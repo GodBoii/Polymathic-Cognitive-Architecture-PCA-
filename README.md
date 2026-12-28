@@ -1,5 +1,20 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Staged reasoning and learned search decisions
+
+[Training, controls and limitations](research/staged_reasoning.md)
+
+The private staged checkpoint learns when to search for more evidence.
+Use `--search-policy cautious` to select it with conservative early exits.
+Use `budget` for fewer searches or `full` to run every search stage.
+Structured questions use goal identification, relation binding and
+verification. Add `--adaptive` to allow early exits on these questions.
+Explicit `--loop-mode` overrides use the earlier relation adapters.
+
+```powershell
+python -m scripts.ask "Who was born earlier, the director of Inception or the composer of Inception?" --library --search-policy cautious --adaptive
+```
+
 ## Looped reasoning
 
 [Training and depth comparisons](research/middle_loop.md)
