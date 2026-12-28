@@ -6,7 +6,7 @@ import torch
 from model_core.evidence_loop import Comparison,distribution,group,pick
 from model_core.path_search import Search
 from model_core.second_read import candidates
-from scripts.paired_reader import eligible
+from scripts.paired_reader import eligible,echoes_question
 from train.self_label import propose
 from train.temporal_detail import motion
 
@@ -23,6 +23,11 @@ class PairedTests(unittest.TestCase):
         result = dict(method="predicate",answer="Ada",operations=["retrieve"])
         self.assertFalse(eligible(result,True))
         self.assertTrue(eligible(dict(result,method="library"),True))
+
+    def test_multiword_echo(self):
+        self.assertTrue(echoes_question("Who played 'Blue Moon'?","Blue Moon"))
+        self.assertFalse(echoes_question("Who played 'Blue Moon'?","Moonlight"))
+        self.assertFalse(echoes_question("Who played 'Blue Moon'?","Blue Light"))
 
     def test_exact_span_and_word_boundaries(self):
         doc = dict(context="Alice visited York.",title="York",source="x",coverage=1.)
