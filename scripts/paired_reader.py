@@ -1,6 +1,7 @@
 """Opt-in second opinion on abstentions. Supply a question, or --evaluate for paired audits."""
 import argparse
 import json
+import re
 from pathlib import Path
 
 import torch
@@ -19,6 +20,13 @@ def eligible(result,review=False):
         return True
     return result["answer"] is None and result["decision"] in {
         "no reliable winner", "insufficient or competing evidence", "no eligible evidence"}
+
+
+def echoes_question(question,answer):
+    """Match contiguous tokens, so multiword names and punctuation work too."""
+    query = re.findall(r"\w+",normalize(question))
+    value = re.findall(r"\w+",normalize(answer))
+    return not value or any(query[i:i+len(value)]==value for i in range(len(query)-len(value)+1))
 
 
 class Paired:
@@ -49,7 +57,7 @@ class Paired:
         for r in entries:
             r["features"].append(int(normalize(r["answer"]) in allowed))
         best = pick(entries,self.net,self.state["passes"],self.state["threshold"])
-        if not best:
+        if not best or echoes_question(q,best["answer"]):
             return base
         return dict(answer=best["answer"],method="paired",source=best["source"],
                     span=best["bounds"],context=best["context"],score=best["score"],
