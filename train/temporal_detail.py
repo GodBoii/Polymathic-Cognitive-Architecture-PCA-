@@ -25,6 +25,18 @@ def metrics(core,data):
     print({k:v for k,v in report.items() if not isinstance(v,list)},flush=True)
 
 
+def bundle(folder):
+    """Build a separate renderable trial without changing the parent."""
+    parent = torch.load(folder/"natural.pt",map_location="cpu",weights_only=True)
+    delta = torch.load(folder/"detail.pt",map_location="cpu",weights_only=True)
+    expected = {k for k in parent["model"] if k=="core.queries.video" or k.startswith("core.video_head.")}
+    if set(delta)!=expected:
+        raise ValueError("Unexpected video weights")
+    parent["model"].update(delta)
+    torch.save(parent,folder/"detail_trial.tmp")
+    (folder/"detail_trial.tmp").replace(folder/"detail_trial.pt")
+
+
 def run(root):
     torch.manual_seed(827)
     torch.set_num_threads(2)
@@ -66,3 +78,4 @@ def run(root):
 
 if __name__=="__main__":
     run(Path("train/runs"))
+    bundle(Path("train/runs/private"))
