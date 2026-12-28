@@ -75,6 +75,8 @@ class Session:
         self.db.deserialize(state["database"])
         self.db.execute("PRAGMA query_only=ON")
         self.search = None
+        self.operations = None
+        self.force_review = False
         self.loop = None
         self.diagnosis = state.get("diagnosis")
         self.arbitration = state.get("arbitration")
@@ -110,6 +112,14 @@ class Session:
                         from model_core.recheck import open_search
                         self.search = open_search(library)
                         self.revision = state["revision"]
+                        if "operations" in state:
+                            from model_core.operation_loop import OperationLoop
+                            self.operations = OperationLoop(state["config"]["width"])
+                            self.operations.load_state_dict(state["operations"]["weights"])
+                            self.operations.to(device).eval()
+                        self.budget_settings = state["operations"]["settings"]
+                        self.cautious_settings = state["operations"]["conservative"]
+                        self.stop_settings = self.cautious_settings
             if self.graph and state.get("place_links") and not strict:
                 from data_pipeline.place_memory import acquire
                 links = frozenset(state["place_links"])
@@ -228,6 +238,11 @@ class Session:
         from model_core.library import retrieve
         from model_core.researcher import read,usable
         from model_core.evidence_rank import choose
+        if self.operations is not None:
+            from model_core.dual_path import compare_births
+            comparison = compare_births(self.loop,self.typed,question,self.adaptive)
+            if comparison:
+                return comparison
         if self.archive is not None:
             from model_core.linked_dates import plan as linked_dates
             date_result = linked_dates(self,question)
@@ -264,6 +279,9 @@ class Session:
         if self.english is not None:
             from model_core.competition import judge
             docs += usable(question,retrieve(self.english,question))
+            if self.operations is not None:
+                from model_core.staged import search
+                return search(self,question,docs)
             if self.archive is not None:
                 docs += self.archive.expand(question,docs)
             groups = read(self,[(question,d) for d in docs],depth=5) if docs else []
