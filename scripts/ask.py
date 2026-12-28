@@ -22,7 +22,7 @@ def answer(question, context="", root=Path("train/runs"), language=None, model_o
     if not question.strip() or (model_only and (context or language)):
         raise ValueError("Supply a question and choose either evidence or model-only mode")
     folder = root/"recovery"
-    if search_policy not in (None,"budget","cautious","full"):
+    if search_policy not in (None,"budget","cautious","full","learned"):
         raise ValueError("Unknown search policy")
     compare_loops = loop_mode is not None or loop_depth is not None
     if (compare_loops or search_policy) and (not library or context or language or strict or legacy or model_only):
@@ -32,12 +32,16 @@ def answer(question, context="", root=Path("train/runs"), language=None, model_o
     if not legacy and not model_only:
         from model_core.inference import Session, preferred_bundle
         if search_policy and bundle is None:
-            bundle = root/"private/staged.pt"
+            bundle = root/"private"/("natural.pt" if search_policy=="learned" else "staged.pt")
         with Session(bundle or preferred_bundle(root),strict=strict,adaptive=adaptive,
                      library=root/"library" if library else None) as session:
             if search_policy:
                 if session.operations is None:
                     raise ValueError("Search policies require the staged checkpoint")
+                if search_policy=="learned" and session.choice is None:
+                    raise ValueError("Learned routing requires a natural checkpoint")
+                if search_policy!="learned":
+                    session.choice = None
                 session.force_review = search_policy=="full"
                 if search_policy=="budget":
                     session.stop_settings = session.budget_settings
@@ -87,14 +91,15 @@ if __name__ == "__main__":
     parser.add_argument("--adaptive",action="store_true",help="Stop stable workspace and loop predictions early")
     parser.add_argument("--loop-mode",choices=("single","direct","residual","gated"))
     parser.add_argument("--loop-depth",type=int,choices=range(1,7))
-    parser.add_argument("--search-policy",choices=("budget","cautious","full"))
+    parser.add_argument("--search-policy",choices=("budget","cautious","full","learned"))
     parser.add_argument("--workspace",action="store_true",help="Run the private read-only task planner")
     parser.add_argument("--unified",action="store_true",help="Use the private multitask checkpoint")
     args = parser.parse_args()
     if args.loop_mode or args.loop_depth or args.search_policy:
         if not args.library or args.strict or args.workspace or args.language or args.context or args.unified:
             parser.error("Use loop controls with a library question and the loop bundle")
-        args.bundle = args.bundle or Path("train/runs/private")/("staged.pt" if args.search_policy else "loop.pt")
+        default = "natural.pt" if args.search_policy=="learned" else "staged.pt" if args.search_policy else "loop.pt"
+        args.bundle = args.bundle or Path("train/runs/private")/default
     if args.adaptive and (args.legacy or args.model_only or args.workspace):
         parser.error("Adaptive stopping requires integrated QA")
     torch.set_num_threads(2)
