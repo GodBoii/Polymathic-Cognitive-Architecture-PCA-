@@ -1,5 +1,20 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Experimental paired reader
+
+[Failure audit, training, controls and setup](research/plateau.md)
+
+On the reused 340-question English MKQA set, the natural route answered
+13 exactly. An optional second reader and a recurrent comparison network
+reached 18 exact matches in a replay after a question-echo fix. The
+additional 64-question transfer check showed no gain. The default route
+is unchanged. After preparing the local dependencies and checkpoints, run
+
+```powershell
+$env:PYTHONPATH = 'train/runs/.reader_deps'
+.\lrm-matrix\Scripts\python.exe -m scripts.review_reader "Who wrote the Hairy Maclary series of books?"
+```
+
 ## Free-text relation programs
 
 [Training, evaluation and limits](research/natural.md)
