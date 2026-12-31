@@ -1,5 +1,19 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Evidence verification on unfamiliar questions
+
+[Native training, source checks and transfer results](research/proof_workspace.md)
+
+The optional verifier reviews passage candidates and compiled reasoning
+steps in PCA's recurrent workspace. Across 320 new WebQuestions prompts
+it matched 14 answers in 72 attempts, compared with 13 in 51 for the
+previous route. Precision declined. The existing default is unchanged.
+After local setup, use this command to inspect corroborating passages.
+
+```powershell
+.\lrm-matrix\Scripts\python.exe -m scripts.verify_answers --strict --question "Who wrote the Hairy Maclary series of books?"
+```
+
 ## Evidence recovery and program construction
 
 [Local training, comparisons and limitations](research/discovery_search.md)
