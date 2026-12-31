@@ -7,11 +7,12 @@ from pathlib import Path
 import torch
 
 from model_core.native_reader import literal
+from model_core.corroboration import guard
 from model_core.verified_discovery import Verified,candidates,decide
 
 
 def cases(agent,folder,part):
-    if part in ("check","blind"):
+    if part in ("check","blind","final"):
         labels = json.loads((folder/f"web-{part}.json").read_text(encoding="utf8"))
     else:
         labels = list(map(json.loads,(folder/f"{part}.jsonl").read_text(encoding="utf8").splitlines()))
@@ -27,13 +28,15 @@ def cases(agent,folder,part):
                     after = True
                     if d.get("operation")!="synthesis":
                         before = True
-            yield q,truth,base,bundle,bool(clauses),before,after
+            yield q,truth,base,bundle,bool(clauses),before,after,trace,intent
 
 
-def evaluate(rows,settings):
+def evaluate(rows,settings,strict=False):
     c = Counter()
-    for q,truth,base,bundle,generated,before,after in rows:
+    for q,truth,base,bundle,generated,before,after,trace,intent in rows:
         result = decide(bundle,**settings)
+        if strict:
+            result = guard(result,base,trace,intent)
         old,new = base["answer"],result["answer"]
         c["n"] += 1
         c["generated"] += generated
@@ -70,6 +73,8 @@ if __name__=="__main__":
     group.add_argument("--fit",action="store_true")
     group.add_argument("--audit",action="store_true")
     group.add_argument("--question")
+    parser.add_argument("--strict",action="store_true")
+    parser.add_argument("--final",action="store_true",help="Audit the reserved second WebQuestions split")
     args = parser.parse_args()
     torch.set_num_threads(2)
     folder = Path("train/runs/native")
@@ -80,10 +85,11 @@ if __name__=="__main__":
         else:
             settings = json.loads((folder/"proof-settings.json").read_text())
             if args.audit:
-                for part in ("blind","test","transfer"):
+                for part in (("final",) if args.final else ("blind","test","transfer")):
                     rows = list(cases(agent,folder,part))
                     print(part,json.dumps(evaluate(rows,settings)),flush=True)
+                    print(part,"strict",json.dumps(evaluate(rows,settings,True)),flush=True)
             else:
-                print(json.dumps(agent.answer(args.question,settings),indent=2))
+                print(json.dumps(agent.answer(args.question,settings,args.strict),indent=2))
     finally:
         agent.close()
