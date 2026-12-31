@@ -57,15 +57,23 @@ class Native:
         selected = list(dict.fromkeys(list(range(min(8,len(docs))))+lexical))
         trace = dict(role=goal.role,anchors=goal.anchors,cues=goal.cues,articles=len(hits),
                      intent=intent,docs=[],spans=[])
-        if not selected:
+        batch_docs = [dict(docs[i],lexical=i in lexical,semantic_top=i<8) for i in selected]
+        return self.read_documents(q,trace,batch_docs)
+
+    @torch.inference_mode()
+    def read_documents(self,q,trace,batch_docs):
+        """Append one round of independently retrieved documents to a new trace."""
+        if not batch_docs:
             return trace
-        inputs = [features(docs[i]["context"],q) for i in selected]
+        trace = dict(trace,docs=list(trace["docs"]),spans=list(trace["spans"]))
+        intent = trace["intent"]
+        inputs = [features(d["context"],q) for d in batch_docs]
         history = self.reader(*batch(inputs,self.device))
         scores,pairs = short_list(history[-1])
         earlier = short_list(history[0])[1]
-        for j,i in enumerate(selected):
-            d = docs[i]
-            trace["docs"].append(dict(d,lexical=i in lexical,semantic_top=i<8))
+        for j,d in enumerate(batch_docs):
+            index = len(trace["docs"])
+            trace["docs"].append(d)
             tokens = inputs[j][2]
             for s,p in zip(scores[j],pairs[j]):
                 a,b = p//14,p//14+p%14
@@ -78,7 +86,7 @@ class Native:
                 vector = [s,float(p==earlier[j][0]),d["coverage"],d["cue"],d["semantic"],
                           float(d["start"]==0),d["step"],intent[kind(value)],min(len(value),60)/60,
                           float(value.istitle()),float(value.isnumeric()),lo/len(d["context"])]
-                trace["spans"].append(dict(answer=value,document=j,bounds=[lo,hi],features=vector))
+                trace["spans"].append(dict(answer=value,document=index,bounds=[lo,hi],features=vector))
         return trace
 
 
