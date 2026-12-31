@@ -49,7 +49,10 @@ if __name__=="__main__":
     mode.add_argument("--question")
     mode.add_argument("--claim")
     parser.add_argument("--evidence")
+    parser.add_argument("--events",choices=["adapted","varied"],help="Experimental controlled event probes only")
     args = parser.parse_args()
+    if args.events and not args.claim:
+        parser.error("--events requires --claim and --evidence")
     if bool(args.claim)!=bool(args.evidence):
         parser.error("Use --claim with --evidence, or --question alone")
     torch.set_num_threads(2)
@@ -58,7 +61,13 @@ if __name__=="__main__":
     settings = json.loads((folder/"frozen.json").read_text())
     if digest(folder/"meaning.pt")!=settings["weights"]:
         raise ValueError("Unexpected semantic checkpoint")
-    net = restore(folder,"cuda" if torch.cuda.is_available() else "cpu")
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    if args.events:
+        from model_core.event_bridge import bind,restore_event
+        net = restore_event(folder,device,"events.pt" if args.events=="adapted" else "varied.pt")
+        args.claim,args.evidence = bind(args.claim,args.evidence)
+    else:
+        net = restore(folder,device)
     result = (check(net,args.claim,args.evidence,settings["nli"]) if args.claim else
               answer(root,net,args.question,settings["qa"]))
     print(json.dumps(result,indent=2))
