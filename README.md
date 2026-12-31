@@ -1,5 +1,19 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Evidence recovery and program construction
+
+[Local training, comparisons and limitations](research/discovery_search.md)
+
+The optional discovery route retries missing evidence and compiles nested
+questions into up to four source-linked operations. It uses no external
+pretrained models. Retries improved exact matches from 19 to 21 on 340
+reused MKQA questions, with eight additional nonmatches and no exact gain
+on either transfer set. After preparing the local data and weights, run
+
+```powershell
+.\lrm-matrix\Scripts\python.exe -m scripts.discover_answer 'What is the capital city of the country of the birthplace of the director of 3 Needles?'
+```
+
 ## Native offline question answering
 
 [Training, acquisition, evaluation and local setup](research/native_qa.md)
