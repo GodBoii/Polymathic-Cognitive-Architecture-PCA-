@@ -1,6 +1,5 @@
 """Review inferred graph operations and competing document claims before rendering."""
 from pathlib import Path
-import re
 
 import torch
 
@@ -8,6 +7,7 @@ from data_pipeline.evidence import normalize
 from data_pipeline.typed_facts import key
 from model_core.claim_encoder import FIELDS,Language
 from model_core.discovery import Discovery
+from model_core.corroboration import guard
 from model_core.native_paths import Plan
 from model_core.proof_workspace import ProofWorkspace,evidence,graph_candidate,question_state,score
 from model_core.query_synthesis import expand
@@ -108,7 +108,7 @@ class Verified:
     def close(self):
         self.agent.close()
 
-    def answer(self,q,settings):
+    def answer(self,q,settings,strict=False):
         from scripts.web_parent import trace_question
         if not q.strip() or len(q)>400:
             raise ValueError("Expected a short question")
@@ -116,4 +116,7 @@ class Verified:
         intent = self.language.interpret(q)
         revised,clauses = expand(self.agent,q,trace,intent)
         bundle = candidates(self.model,self.language,self.agent.facts,q,base,revised,intent)
-        return dict(decide(bundle,**settings),generated_queries=clauses)
+        result = decide(bundle,**settings)
+        if strict:
+            result = guard(result,base,revised,intent)
+        return dict(result,generated_queries=clauses)
