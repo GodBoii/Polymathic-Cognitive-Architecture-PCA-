@@ -1,5 +1,21 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Native semantic inference and reasoning controls
+
+[Training, frozen results and reproduction](research/semantic_loop.md)
+
+The experimental reviewer matched 1,489 of 2,126 SciTail labels and kept
+11 exact answers on 128 reserved WebQuestions prompts while declining one
+additional nonmatch. Equal-work state resets matched 1,491 SciTail labels.
+The separate event mode is for short controlled claims, with limited
+transfer to natural paraphrases. The previous default remains available.
+
+```powershell
+$py = '.\lrm-matrix\Scripts\python.exe'
+& $py -m scripts.meaning_qa --question "What is the currency of Denmark?"
+& $py -m scripts.meaning_qa --events varied --claim "Eli helped Lara." --evidence "Lara helped Eli."
+```
+
 ## Evidence verification on unfamiliar questions
 
 [Native training, source checks and transfer results](research/proof_workspace.md)
