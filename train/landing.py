@@ -88,8 +88,8 @@ def score(model, states, mode):
 
 
 def learn(model, pool, opt):
-    s = pool[torch.randint(len(pool),(256,))]
-    active = torch.ones(len(s), dtype=torch.bool)
+    s = pool[torch.randint(len(pool),(256,),device=pool.device)]
+    active = torch.ones(len(s), dtype=torch.bool,device=pool.device)
     trajectory = []
     for _ in range(9):
         logits, value = model(s)
