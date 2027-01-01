@@ -79,7 +79,7 @@ def resume(path, model, state, opt, rng):
     return data["step"], set(data["seen"]), Counter(data["counts"])
 
 
-def train(root, limit, interval):
+def train(root, limit, interval, focused=False):
     torch.set_num_threads(2)
     torch.manual_seed(981)
     rng = random.Random(981)
@@ -95,6 +95,11 @@ def train(root, limit, interval):
     step, seen, counts = 0, set(), Counter()
     if (folder/"resume.pt").exists():
         step, seen, counts = resume(folder/"resume.pt", model, state, opt, rng)
+    if focused:
+        from train.focused import Focus
+        focus = Focus(root, tasks)
+        counts.setdefault("focus_start", step)
+        state["focus_start"] = counts["focus_start"]
     print("start", step, "parent", state["language_step"], flush=True)
     stop = folder/"STOP"
     while not stop.exists() and (not limit or step < limit):
@@ -108,12 +113,24 @@ def train(root, limit, interval):
                 break
         task = CYCLE[step % len(CYCLE)]
         opt.zero_grad(set_to_none=True)
-        source, ids = tasks.streams.batch(rng)
+        source, ids = tasks.streams.batch(rng, size=16 if focused else 8,
+                                         offsets=counts if focused else None)
         denoise = step % 4 == 3
-        lm = language_loss(model.core, ids, denoise)
-        lm.backward()
+        text_loss = 0.
+        for micro in ids.split(8):
+            lm = language_loss(model.core, micro, denoise)
+            (lm * (len(micro)/len(ids))).backward()
+            text_loss += float(lm.detach()) * len(micro)/len(ids)
         loss = tasks.loss(model, task, rng)
         (.35 * loss).backward()
+        extra = {}
+        if focused:
+            kind = focus.cycle[(step-counts["focus_start"]) % len(focus.cycle)]
+            auxiliary = focus.loss(model, kind, rng, counts)
+            (.9 * auxiliary).backward()
+            counts["focus/"+kind] += 1
+            counts["windows/"+source] += len(ids)
+            extra = dict(focus=kind, focus_loss=float(auxiliary.detach()))
         norm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1., error_if_nonfinite=True)
         if len(seen) < len(parameters):
             for name, param in parameters.items():
@@ -127,9 +144,10 @@ def train(root, limit, interval):
         counts["tokens/"+source] += ids.numel()
         if step <= len(CYCLE) or step % 25 == 0:
             print(json.dumps(dict(step=step, source=source, task=task, loss=float(loss.detach()),
-                                  denoise=denoise, text=float(lm.detach()), norm=float(norm),
+                                  denoise=denoise, text=text_loss, norm=float(norm), **extra,
                                   tensors=len(seen), peak_mib=torch.cuda.max_memory_allocated()//2**20)), flush=True)
-        if step % interval == 0 or step == len(CYCLE) or step == limit or stop.exists():
+        early = focused and step-counts["focus_start"] in (48, 240, 960)
+        if early or step % interval == 0 or step == len(CYCLE) or step == limit or stop.exists():
             missing = sorted(parameters.keys()-seen)
             print(json.dumps(dict(checkpoint=step, missing=missing, counts=counts)), flush=True)
             if missing and step >= len(CYCLE)*3:
@@ -144,9 +162,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--until", type=int, default=0)
     parser.add_argument("--interval", type=int, default=600)
+    parser.add_argument("--focused", action="store_true")
     args = parser.parse_args()
     if args.until < 0 or args.interval < 1:
         parser.error("Use a nonnegative step limit and positive checkpoint interval")
     root = Path("train/runs")
     with FileLock(root/"private/foundation.lock", timeout=0):
-        train(root, args.until, args.interval)
+        train(root, args.until, args.interval, args.focused)
