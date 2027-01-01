@@ -49,7 +49,7 @@ if __name__=="__main__":
     mode.add_argument("--question")
     mode.add_argument("--claim")
     parser.add_argument("--evidence")
-    parser.add_argument("--events",choices=["adapted","varied"],help="Experimental controlled event probes only")
+    parser.add_argument("--events",choices=["adapted","varied","grammar"],help="Experimental controlled event probes only")
     args = parser.parse_args()
     if args.events and not args.claim:
         parser.error("--events requires --claim and --evidence")
@@ -64,7 +64,8 @@ if __name__=="__main__":
     device = "cuda" if torch.cuda.is_available() else "cpu"
     if args.events:
         from model_core.event_bridge import bind,restore_event
-        net = restore_event(folder,device,"events.pt" if args.events=="adapted" else "varied.pt")
+        checkpoint = "events.pt" if args.events == "adapted" else args.events + ".pt"
+        net = restore_event(folder,device,checkpoint)
         args.claim,args.evidence = bind(args.claim,args.evidence)
     else:
         net = restore(folder,device)
