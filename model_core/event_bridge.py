@@ -25,7 +25,7 @@ def bind(claim,body):
 
 
 def restore_event(folder,device,name="events.pt"):
-    net = Meaning()
+    net = Meaning(grammar=name == "grammar.pt")
     net.load_state_dict(torch.load(folder/name,map_location="cpu",weights_only=True))
     return net.eval().to(device)
 
