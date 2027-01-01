@@ -1,13 +1,41 @@
 import unittest
+from types import SimpleNamespace
 
 import torch
 
-from model_core.grounded_decoder import copy_mix, distribution, answer_logits
+from model_core.grounded_decoder import copy_mix, distribution, answer_logits, yes_no
 from train.focused import object_crops, traversal
 from data_pipeline.unified_pairs import decode
 
 
 class FocusTests(unittest.TestCase):
+    def test_boolean_format_and_abstention(self):
+        class Tokenizer:
+            def encode(self, text, add_bos=False, add_eos=False):
+                if add_bos:
+                    self.prompt = text
+                    return [1, 4]
+                return [5 if text == "yes" else 6, 2]
+
+        class Decoder:
+            token = 5
+
+            def question_memory(self, x):
+                return x
+
+            def piece_logits(self, x, memory):
+                scores = torch.zeros(1, x.size(1), 8)
+                scores[:, -1, self.token if x.size(1) == 2 else 2] = 1
+                return scores
+
+        session = SimpleNamespace(sp=Tokenizer(), device="cpu", model=SimpleNamespace(core=Decoder()))
+        for token, expected in ((5, "yes"), (6, "no"), (7, "Unknown")):
+            session.model.core.token = token
+            self.assertEqual(yes_no(session, "Is it red?", " It  is red. "), expected)
+            self.assertEqual(session.sp.prompt, "Context: It is red.\nQuestion: Is it red?\nAnswer:")
+        with self.assertRaises(ValueError):
+            yes_no(session, "Is it red?", "")
+
     def test_image_training_crop_and_caption(self):
         image = torch.zeros(2, 3, 64, 64)
         image[:, :, 20:44, 20:44] = 1
