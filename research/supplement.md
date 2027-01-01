@@ -46,9 +46,21 @@ At step 49,760 the optimizer had processed 74,231,760 text positions across the 
 
 The [supplemental check](../scripts/supplement_check.py) uses first-listed factual answers and the first 128 eligible unique prompts in held-out hash bucket 2 per added task. For BoolQ, correct yes answers went from 4 to 16 of 82 and correct no answers from 6 to 38 of 46. Always predicting yes scores 82/128, higher than either model. This short run shows better response formatting with limited evidence for general comprehension. Both factual scores remain very low. No checkpoint has been promoted automatically.
 
+## Checkpoint at step 50,400
+
+The same CPU evaluation after 880 additional optimizer steps gave 4/256 exact English answers, 0/128 Natural Questions, 43/80 familiar instructions and 61/128 BoolQ responses. Of these yes/no hits, 31 were yes and 30 were no. Always predicting yes still gets 82/128. The measured weights and output are preserved locally as `step50400.pt` and `train/runs/foundation/check50400.log`.
+
+The passage reader normally limits output to a supported span. The optional yes/no command instead uses the context-first training format and decodes greedily. Only a complete yes or no sequence including the end token is accepted. Every other response becomes Unknown. Both the parent and step 50,400 abstained on all 16 short examples in eight paired checks, including a lamp switched on or off. The prompts and answers are stored in the private foundation directory as `yes-no-49520.json` and `yes-no-50400.json`.
+
+After a clean stop at 50,596 the trainer resumed with four additional contrast pairs per BoolQ update. Each pair uses the same question with opposite evidence about roles, colors, negation or ordering. The objective assigns 65% of that update's focused loss to the existing BoolQ batch and 35% to these short pairs. The preceding results predate this adjustment.
+
+```powershell
+.\lrm-matrix\Scripts\python.exe -m scripts.focused_answer "Is the lamp on?" --context "The lamp is on." --yes-no
+```
+
 ## Local operation
 
-The running trainer uses `train/runs/foundation/supplement1.log` and `supplement1.err`. Training writes `latest.pt` and `resume.pt` in `train/runs/private/foundation`. Preserve the cached supplemental files for repeatable resume. The first three additional saves are at 48, 240 and 960 new updates, then every 1,200 absolute steps. Use the existing STOP marker as described in [foundation training](foundation.md). After stopping and removing the marker, restart with the same supplemental flag.
+The resumed trainer uses `train/runs/foundation/supplement2.log` and `supplement2.err`. The previous run used `supplement1.log`. Training writes `latest.pt` and `resume.pt` in `train/runs/private/foundation`. Preserve the cached supplemental files for repeatable resume. The first three additional saves are at 48, 240 and 960 new updates, then every 1,200 absolute steps. Use the existing STOP marker as described in [foundation training](foundation.md). After stopping and removing the marker, restart with the same supplemental flag.
 
 ```powershell
 $py = '.\lrm-matrix\Scripts\python.exe'
