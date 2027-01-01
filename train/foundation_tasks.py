@@ -42,12 +42,16 @@ class Streams:
         if not self.streams:
             raise ValueError("Prepare text with data_pipeline.foundation first")
 
-    def batch(self, rng, name=None, split="train", size=8):
+    def batch(self, rng, name=None, split="train", size=8, offsets=None):
         if name is None:
             weights = [math.sqrt(len(v["train"])) for v in self.streams.values()]
             name = rng.choices(list(self.streams), weights=weights)[0]
         data = self.streams[name][split]
-        starts = [rng.randrange(len(data)-128) for _ in range(size)]
+        if offsets is None:
+            starts = [rng.randrange(len(data)-128) for _ in range(size)]
+        else:
+            from train.focused import traversal
+            starts = [129*i for i in traversal(len(data)//129, size, offsets["windows/"+name], 442)]
         ids = np.stack([data[i:i+129] for i in starts]).astype(np.int64)
         return name, torch.from_numpy(ids).cuda()
 
