@@ -6,7 +6,7 @@ import torch
 from data_pipeline.meaning_pairs import encode
 from model_core.event_bridge import bind
 from model_core.meaning_qa import restore
-from model_core.semantic_loop import objective
+from model_core.semantic_loop import Meaning, objective
 
 
 def interventions(rng):
@@ -89,16 +89,26 @@ def balanced(rng):
         yield f"{a} worked in {mid}",interval(a,c),interval(c,a)
 
 
-def run(folder,augmented=False):
+def run(folder,augmented=False,grammar=False):
     torch.manual_seed(1456)
     torch.set_num_threads(2)
-    model = restore(folder,"cuda").train()
     examples = list(interventions(random.Random(1456)))
-    if augmented:
+    if augmented or grammar:
         examples.extend(balanced(random.Random(946)))
+    if grammar:
+        from data_pipeline.grammar import contrasts, variations
+        from model_core.event_bridge import restore_event
+        parent = restore_event(folder, "cpu", "varied.pt")
+        model = Meaning(grammar=True)
+        model.load_state_dict({**model.state_dict(), **parent.state_dict()})
+        model.cuda()
+        examples.extend((q, pos, neg) for _, q, pos, neg in contrasts())
+        examples.extend(variations())
+    else:
+        model = restore(folder,"cuda").train()
     x = torch.tensor([[encode(*bind(q,s)) for s in (pos,neg)] for q,pos,neg in examples],
                      dtype=torch.int16,device="cuda")
-    opt = torch.optim.AdamW(model.parameters(),lr=.001)
+    opt = torch.optim.AdamW(model.parameters(),lr=.00065 if grammar else .001)
     for epoch in range(6):
         total = 0.
         for ids in torch.randperm(len(x),device="cuda").split(112):
@@ -114,6 +124,8 @@ def run(folder,augmented=False):
             total += loss.detach()
         print(epoch+1,len(examples),float(total),flush=True)
     path = folder/("varied.pt" if augmented else "events.pt")
+    if grammar:
+        path = folder/"grammar.pt"
     torch.save(model.cpu().state_dict(),path.with_suffix(".tmp"))
     path.with_suffix(".tmp").replace(path)
 
@@ -121,5 +133,8 @@ def run(folder,augmented=False):
 if __name__=="__main__":
     import argparse
     parser = argparse.ArgumentParser()
-    parser.add_argument("--augmented",action="store_true")
-    run(Path("train/runs/meaning"),parser.parse_args().augmented)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--augmented",action="store_true")
+    mode.add_argument("--grammar",action="store_true")
+    args = parser.parse_args()
+    run(Path("train/runs/meaning"),args.augmented,args.grammar)
