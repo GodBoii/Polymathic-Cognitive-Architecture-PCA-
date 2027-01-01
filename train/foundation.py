@@ -1,0 +1,152 @@
+"""Continuous, device-local pretraining and joint task rehearsal for unified PCA."""
+import argparse
+from collections import Counter
+import json
+import os
+from pathlib import Path
+import random
+import shutil
+import time
+
+from filelock import FileLock
+import sentencepiece as spm
+import torch
+
+from data_pipeline.omni_fetch import checksum
+from model_core.multitask import MultitaskPCA
+from scripts.semantic_memory import vector
+from train.foundation_tasks import Tasks, language_loss
+from train.language import atomic, load, on_battery
+
+
+CYCLE = ("qa", "mnli", "scene", "recall", "actions", "speech", "calendar",
+         "qnli", "video", "documents", "grammar", "pilot", "spatial", "av",
+         "replay", "reading", "instruction", "multilingual", "direction", "temporal",
+         "causal", "span", "qa", "grammar")
+
+
+def initialize(folder):
+    parent = folder/"parent.pt"
+    state = load(parent)
+    model = MultitaskPCA(**state["config"])
+    model.load_state_dict(state.pop("model"))
+    model.fusion = tuple(state["selection"][:2])
+    model.requires_grad_(True).cuda().train()
+    model.core.objects.backbone.eval()
+    # Preserve negative gradients in inactive squeeze/excitation channels
+    # during fine-tuning. Inference retains the parent's standard ReLUs.
+    from torchvision.ops import SqueezeExcitation
+    for block in model.core.objects.backbone.modules():
+        if isinstance(block, SqueezeExcitation):
+            block.activation = torch.nn.LeakyReLU(.01)
+    groups = []
+    for name, module in model.named_children():
+        rate = 8e-6 if name in ("core", "recall", "reader", "pilot") else 1.5e-5
+        groups.append(dict(params=module.parameters(), lr=rate))
+    opt = torch.optim.AdamW(groups, fused=True, weight_decay=.005)
+    state["foundation_parent"] = checksum(parent)
+    return model, state, opt
+
+
+@torch.no_grad()
+def publish(model, state, sp, path, step):
+    model.eval()
+    memory = state["semantic"].copy()
+    questions = [r[0] for r in memory["rows"]]
+    memory["keys"] = torch.cat([vector(sp, model.recall, questions[i:i+64]).cpu()
+                                for i in range(0,len(questions),64)])
+    weights = {k:v.cpu() for k,v in model.state_dict().items()}
+    atomic(dict(state, semantic=memory, model=weights, foundation_step=step), path)
+    model.train()
+    model.core.objects.backbone.eval()
+
+
+def save(folder, model, state, opt, rng, step, seen, counts):
+    atomic(dict(step=step, parent=state["foundation_parent"], model=model.state_dict(),
+                optimizer=opt.state_dict(), sampler=rng.getstate(), cpu=torch.get_rng_state(),
+                cuda=torch.cuda.get_rng_state(), seen=sorted(seen), counts=dict(counts)), folder/"resume.pt")
+
+
+def resume(path, model, state, opt, rng):
+    data = load(path)
+    if data["parent"] != state["foundation_parent"]:
+        raise ValueError("Different foundation parent")
+    model.load_state_dict(data["model"])
+    opt.load_state_dict(data["optimizer"])
+    rng.setstate(data["sampler"])
+    torch.set_rng_state(data["cpu"])
+    torch.cuda.set_rng_state(data["cuda"])
+    return data["step"], set(data["seen"]), Counter(data["counts"])
+
+
+def train(root, limit, interval):
+    torch.set_num_threads(2)
+    torch.manual_seed(981)
+    rng = random.Random(981)
+    folder = root/"private/foundation"
+    model, state, opt = initialize(folder)
+    sp = spm.SentencePieceProcessor(model_proto=state["tokenizer"])
+    parameters = dict(model.named_parameters())
+    total = sum(p.numel() for p in parameters.values())
+    if total != 121020883 or not all(p.requires_grad for p in parameters.values()):
+        raise ValueError("Unexpected parameter budget or frozen module")
+    print("GPU", torch.cuda.get_device_name(), "PID", os.getpid(), "trainable", total, flush=True)
+    tasks = Tasks(root, state, sp)
+    step, seen, counts = 0, set(), Counter()
+    if (folder/"resume.pt").exists():
+        step, seen, counts = resume(folder/"resume.pt", model, state, opt, rng)
+    print("start", step, "parent", state["language_step"], flush=True)
+    stop = folder/"STOP"
+    while not stop.exists() and (not limit or step < limit):
+        if step % 24 == 0:
+            if shutil.disk_usage(folder).free < 6*2**30:
+                raise RuntimeError("Less than 6 GiB free, stopping before next cycle")
+            tasks.streams.refresh()
+            while on_battery() and not stop.exists():
+                time.sleep(5)
+            if stop.exists():
+                break
+        task = CYCLE[step % len(CYCLE)]
+        opt.zero_grad(set_to_none=True)
+        source, ids = tasks.streams.batch(rng)
+        denoise = step % 4 == 3
+        lm = language_loss(model.core, ids, denoise)
+        lm.backward()
+        loss = tasks.loss(model, task, rng)
+        (.35 * loss).backward()
+        norm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1., error_if_nonfinite=True)
+        if len(seen) < len(parameters):
+            for name, param in parameters.items():
+                if name not in seen and param.grad is not None and param.grad.detach().abs().max() > 0:
+                    seen.add(name)
+        opt.step()
+        if task == "replay":
+            model.core.remember(*tasks.pending)
+        step += 1
+        counts[task] += 1
+        counts["tokens/"+source] += ids.numel()
+        if step <= len(CYCLE) or step % 25 == 0:
+            print(json.dumps(dict(step=step, source=source, task=task, loss=float(loss.detach()),
+                                  denoise=denoise, text=float(lm.detach()), norm=float(norm),
+                                  tensors=len(seen), peak_mib=torch.cuda.max_memory_allocated()//2**20)), flush=True)
+        if step % interval == 0 or step == len(CYCLE) or step == limit or stop.exists():
+            missing = sorted(parameters.keys()-seen)
+            print(json.dumps(dict(checkpoint=step, missing=missing, counts=counts)), flush=True)
+            if missing and step >= len(CYCLE)*3:
+                raise RuntimeError("Untrained tensors after three complete cycles")
+            save(folder, model, state, opt, rng, step, seen, counts)
+            publish(model, state, sp, folder/"latest.pt", step)
+            print("saved", step, flush=True)
+    print("stopped", step, flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--until", type=int, default=0)
+    parser.add_argument("--interval", type=int, default=600)
+    args = parser.parse_args()
+    if args.until < 0 or args.interval < 1:
+        parser.error("Use a nonnegative step limit and positive checkpoint interval")
+    root = Path("train/runs")
+    with FileLock(root/"private/foundation.lock", timeout=0):
+        train(root, args.until, args.interval)
