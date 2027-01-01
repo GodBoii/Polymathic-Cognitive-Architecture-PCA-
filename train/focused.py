@@ -1,4 +1,5 @@
 """Additional decoder and image updates alongside full-model rehearsal."""
+import json
 import math
 import random
 
@@ -47,6 +48,25 @@ def instruction(rng, words):
                        (f"Return the smaller number from {a} and {b}.", str(min(a,b))),
                        (f"Echo this word: {word}", word),
                        (f"Does {a} exceed {b}? Say yes or no.", "yes" if a>b else "no")])
+
+
+def varied_instruction(rng, words):
+    """Rephrase short tasks without drawing prompts from the reporting script."""
+    bound = rng.choice([10, 20, 50, 100])
+    a, b = rng.sample(range(bound + 1), 2)
+    word = rng.choice(words)
+    question, answer = rng.choice([
+        (f"Add {a} and {b}.", str(a+b)),
+        (f"Find the value of {a} + {b}.", str(a+b)),
+        (f"Start with {a} coins and gain {b}. How many coins now?", str(a+b)),
+        (f"Pick the greater of {a} and {b}.", str(max(a,b))),
+        (f"Which number is smaller, {a} or {b}?", str(min(a,b))),
+        (f"Is {a} less than {b}?", "yes" if a < b else "no"),
+        (f"Write the following word unchanged: {word}", word),
+        (f"Give back {word} without any explanation.", word),
+        (f"Print a single copy of {word}.", word),
+    ])
+    return rng.choice(["", "Please respond briefly. ", "Output only the answer. "])+question, answer
 
 
 def prompt_batch(sp, examples, device):
@@ -109,7 +129,7 @@ class Focus:
     cycle = ("english", "image", "instruction", "grounded", "practice", "image",
              "english", "order", "instruction", "image", "practice", "grounded")
 
-    def __init__(self, root, tasks):
+    def __init__(self, root, tasks, supplement=False):
         self.tasks = tasks
         self.words = sorted({w.lower() for _, question, _ in tasks.rows
                              for w in question.split() if 3 <= len(w) <= 8 and w.isascii() and w.isalpha()})
@@ -121,24 +141,55 @@ class Focus:
             self.english = (offset + np.flatnonzero((data["language"]=="en") & (data["split"]==0))).tolist()
         self.pools = dict(english=self.english, image=tasks.media.extended["scene"][0],
                           instruction=tasks.media.extended["instruction"][0], grounded=tasks.rows)
+        self.supplement = supplement
+        if supplement:
+            self.cycle = ("nq", "caption", "practice", "grounded", "boolq", "image",
+                          "english", "order", "instruction", "nq", "caption", "unsupported",
+                          "practice", "grounded", "instruction", "image", "english", "nq")
+            self.qa = {}
+            for name in ("nq", "boolq"):
+                with np.load(root/"foundation"/f"{name}-train.npz") as d:
+                    self.qa[name] = torch.from_numpy(d["ids"]), torch.from_numpy(d["starts"])
+                    self.pools[name] = range(len(d["ids"]))
+            for name, file in (("caption", "paired-scenes"), ("unsupported", "unsupported")):
+                with (root/"foundation"/f"{file}.jsonl").open(encoding="utf8") as f:
+                    self.pools[name] = [json.loads(line) for line in f]
+            if any(not pool for pool in self.pools.values()):
+                raise ValueError("Missing supplemental training rows")
         print("focus pools", {k:len(v) for k,v in self.pools.items()}, flush=True)
 
     def loss(self, model, task, rng, counts):
         data = self.tasks
         if task in self.pools:
-            size = {"english":16, "image":5, "instruction":6, "grounded":6}[task]
+            size = {"english":16, "image":5, "instruction":6, "grounded":6,
+                    "nq":12, "boolq":5, "caption":5, "unsupported":4}[task]
             pool = self.pools[task]
             ix = traversal(len(pool), size, counts["focus/"+task]*size, 79)
             batch = [pool[i] for i in ix]
+        if task in ("nq", "boolq"):
+            ids, starts = self.qa[task]
+            x = ids[batch].long()
+            x = x[:, :int(x.ne(3).sum(1).max())]
+            labels = x[:, 1:].clone()
+            labels[(torch.arange(1, x.size(1))[None] < starts[batch, None]) | labels.eq(3)] = -100
+            return answer_loss(model.core, x.cuda(), labels.cuda())
+        if task == "caption":
+            pixels, boxes, _ = data.media.extra("scene", [(i,j) for i,j,_ in batch], "cuda")
+            captions = torch.nn.utils.rnn.pad_sequence([tokens(t, 240) for _,_,t in batch],
+                                                       batch_first=True, padding_value=3).cuda()
+            return image_loss(model, (pixels, boxes, captions))
         if task == "image":
             return image_loss(model, data.media.extra("scene", batch, "cuda"),
                               crop=counts["focus/image"] % 2 == 1)
         if task in ("instruction", "english"):
             return answer_loss(model.core, *data.media.extra("instruction", batch, "cuda"))
         if task == "practice":
-            practice = [instruction(rng, self.words) for _ in range(16)]
+            practice = [(varied_instruction if self.supplement and i%2 else instruction)(rng, self.words)
+                        for i in range(16)]
             return answer_loss(model.core, *prompt_batch(data.sp, practice, "cuda"))
-        if task == "order":
+        if task == "unsupported":
+            rows = [(text, q, None) for text, q in batch] + rng.sample(data.rows, 4)
+        elif task == "order":
             rows = [order_example(rng, self.names) for _ in range(10)]
         elif task == "grounded":
             rows = mix(batch, 0, 6, 2)
