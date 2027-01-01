@@ -1,5 +1,12 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Full-model continued pretraining
+
+The [training data, checkpoint comparison and run controls](research/foundation.md)
+cover all 121,020,883 parameters. At step 7,200, mean next-token loss on seven
+small text samples fell from 4.36 to 3.40. Reading and video scores declined.
+The previous checkpoints remain available.
+
 ## Grammar in the unified workspace
 
 The [121M model and continuous training guide](research/language_integration.md)
