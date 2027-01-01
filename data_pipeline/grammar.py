@@ -83,3 +83,7 @@ def variations():
         stem = f"{head} {noun}{'s' if plural else ''} near the {modifier}"
         right, wrong = ("are", "is") if plural else ("is", "are")
         yield "Is the sentence grammatical?", f"{stem} {right} here.", f"{stem} {wrong} here."
+        qualifier = rng.choice(["eventually", "indirectly", "also", "ultimately", "partly"])
+        timing = rng.choice(["just", "long", "immediately", "a day"])
+        yield (f"{a} caused {b}.", f"{a} {qualifier} caused {b}.",
+               f"{a} occurred {timing} before {b}.")
