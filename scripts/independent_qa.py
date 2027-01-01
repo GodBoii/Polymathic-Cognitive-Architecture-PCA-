@@ -48,7 +48,7 @@ def evaluate(session,rows):
     for i in range(0,len(rows),32):
         chunk = rows[i:i+32]
         x,q,p,_,_ = prepare([(text,question,None) for text,question,_ in chunk],session.sp,session.device)
-        trace,indices = session.model(x,q,p)
+        trace,indices = session.model(x,q,p,texts=[(text,question) for text,question,_ in chunk])
         valid = trace[-1][0].gt(-1000).tolist()
         if hasattr(session.model,"contrast"):
             from model_core.contrast import adjust_batch
