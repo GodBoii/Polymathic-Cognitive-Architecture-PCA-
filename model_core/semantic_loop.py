@@ -62,7 +62,7 @@ class Meaning(nn.Module):
         state = self.seed(torch.cat([request,summary],1)).tanh()
         return memory,mask,summary,state
 
-    def reason(self,encoded,rounds=3,reset=False):
+    def reason(self,encoded,rounds=3,reset=False,*,return_state=False):
         if rounds not in (1,2,3):
             raise ValueError("Expected one to three passes")
         memory,mask,summary,initial = encoded
@@ -73,6 +73,8 @@ class Meaning(nn.Module):
             weights = weights.masked_fill(mask,-1e4).softmax(1)
             state = self.step((weights[:,None]@memory).squeeze(1),previous)
         joint = torch.cat([state,summary],1)
+        if return_state:
+            return joint
         return self.rank(joint).squeeze(1),self.classify(joint)
 
     def forward(self,x,rounds=3,reset=False):
