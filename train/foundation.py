@@ -79,7 +79,7 @@ def resume(path, model, state, opt, rng):
     return data["step"], set(data["seen"]), Counter(data["counts"])
 
 
-def train(root, limit, interval, focused=False):
+def train(root, limit, interval, focused=False, supplement=False):
     torch.set_num_threads(2)
     torch.manual_seed(981)
     rng = random.Random(981)
@@ -97,7 +97,10 @@ def train(root, limit, interval, focused=False):
         step, seen, counts = resume(folder/"resume.pt", model, state, opt, rng)
     if focused:
         from train.focused import Focus
-        focus = Focus(root, tasks)
+        focus = Focus(root, tasks, supplement=supplement)
+        if supplement:
+            counts.setdefault("supplement_start", step)
+            state["supplement_start"] = counts["supplement_start"]
         counts.setdefault("focus_start", step)
         state["focus_start"] = counts["focus_start"]
     print("start", step, "parent", state["language_step"], flush=True)
@@ -125,7 +128,8 @@ def train(root, limit, interval, focused=False):
         (.35 * loss).backward()
         extra = {}
         if focused:
-            kind = focus.cycle[(step-counts["focus_start"]) % len(focus.cycle)]
+            start = counts["supplement_start" if supplement else "focus_start"]
+            kind = focus.cycle[(step-start) % len(focus.cycle)]
             auxiliary = focus.loss(model, kind, rng, counts)
             (.9 * auxiliary).backward()
             counts["focus/"+kind] += 1
@@ -146,7 +150,7 @@ def train(root, limit, interval, focused=False):
             print(json.dumps(dict(step=step, source=source, task=task, loss=float(loss.detach()),
                                   denoise=denoise, text=text_loss, norm=float(norm), **extra,
                                   tensors=len(seen), peak_mib=torch.cuda.max_memory_allocated()//2**20)), flush=True)
-        early = focused and step-counts["focus_start"] in (48, 240, 960)
+        early = focused and step-start in (48, 240, 960)
         if early or step % interval == 0 or step == len(CYCLE) or step == limit or stop.exists():
             missing = sorted(parameters.keys()-seen)
             print(json.dumps(dict(checkpoint=step, missing=missing, counts=counts)), flush=True)
@@ -163,9 +167,10 @@ if __name__ == "__main__":
     parser.add_argument("--until", type=int, default=0)
     parser.add_argument("--interval", type=int, default=600)
     parser.add_argument("--focused", action="store_true")
+    parser.add_argument("--supplement", action="store_true", help="Use additional QA and natural image captions")
     args = parser.parse_args()
     if args.until < 0 or args.interval < 1:
         parser.error("Use a nonnegative step limit and positive checkpoint interval")
     root = Path("train/runs")
     with FileLock(root/"private/foundation.lock", timeout=0):
-        train(root, args.until, args.interval, args.focused)
+        train(root, args.until, args.interval, args.focused or args.supplement, args.supplement)
