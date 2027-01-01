@@ -1,5 +1,12 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Expanded unified and grammar models
+
+The [component counts, training results and commands](research/expanded.md)
+cover the 116,003,329-parameter unified model and separate 5,000,000-parameter
+grammar reader. Both are opt-in. The expanded unified model accepted 11 more
+correct answers and 39 more incorrect answers on 1,024 reading questions.
+
 ## Grammar and event reasoning
 
 The [expanded event reader](research/grammar.md) has 1,821,908 parameters.
