@@ -1,5 +1,12 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Focused generation training
+
+[Training schedule, samples protocol and checkpoint results](research/focused.md)
+cover answer generation, passage grounding, instruction following and image
+training. The 38,400-step checkpoint solved 36 of 48 ordering prompts and
+4 of 256 independent English questions. Image quality remains limited.
+
 ## Full-model continued pretraining
 
 The [training data, checkpoint comparison and run controls](research/foundation.md)
