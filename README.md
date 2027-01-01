@@ -1,5 +1,16 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Grammar and event reasoning
+
+The [expanded event reader](research/grammar.md) has 1,821,908 parameters.
+It solved 146 of 152 distinct generated grammar pairs and 13 of 24
+handwritten pairs. Accuracy declined on SciTail, so the model is available
+only in explicit grammar mode. After local training, try
+
+```powershell
+.\lrm-matrix\Scripts\python.exe -m scripts.meaning_qa --events grammar --claim "Is the sentence grammatical?" --evidence "one pilot beside two bakers is waiting."
+```
+
 ## Native semantic inference and reasoning controls
 
 [Training, frozen results and reproduction](research/semantic_loop.md)
