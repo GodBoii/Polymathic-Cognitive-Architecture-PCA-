@@ -41,7 +41,7 @@ def cache(session,rows,path):
         for i in range(0,len(rows),48):
             chunk = rows[i:i+48]
             x,q,p,_,_ = prepare([(t,s,None) for t,s,_ in chunk],session.sp,"cuda")
-            history,pairs = session.model(x,q,p)
+            history,pairs = session.model(x,q,p,texts=[(t,s) for t,s,_ in chunk])
             scores,check,related = history[-1]
             for (text,question,answers),ix,rank,verify,relation in zip(
                     chunk,pairs.tolist(),scores.tolist(),check.tolist(),related.tolist()):
