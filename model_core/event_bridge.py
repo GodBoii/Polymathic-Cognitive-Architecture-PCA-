@@ -25,7 +25,10 @@ def bind(claim,body):
 
 
 def restore_event(folder,device,name="events.pt"):
-    net = Meaning(grammar=name == "grammar.pt")
+    net = Meaning(grammar=name in ("grammar.pt", "grammar5m.pt"))
+    if name == "grammar5m.pt":
+        from model_core.expansion import GRAMMAR, expand
+        expand(net, GRAMMAR)
     net.load_state_dict(torch.load(folder/name,map_location="cpu",weights_only=True))
     return net.eval().to(device)
 
