@@ -37,6 +37,7 @@ class Session:
             raise ValueError("Wrong bundle version or corrupted evidence")
         joint = state["version"]>=2
         self.multitask = state["version"]==3
+        self.language_step = state.get("language_step")
         self.graph = None
         self.verifier = state.get("span_verifier")
         if state.get("edges"):
@@ -222,7 +223,8 @@ class Session:
             return Verdict("reader",source,context,None,0,"reader input too long")
         item = features(context,question)
         x,q = batch([item],self.device)
-        history,indices = self.model(x,q,torch.tensor([prompt],device=self.device),adaptive=self.adaptive)
+        history,indices = self.model(x,q,torch.tensor([prompt],device=self.device),adaptive=self.adaptive,
+                                     texts=[(context, question)])
         if hasattr(self.model,"contrast"):
             history = adjust(history,self.model.contrast,self.contrast_scale,context,question,indices)
         # Retrieval can miss the topic entirely even with matching keywords.
