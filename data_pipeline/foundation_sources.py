@@ -1,8 +1,11 @@
 """Pinned training shards. Keep source data and weights in ignored local storage."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import time
 
-from data_pipeline.omni_fetch import fetch
+import requests
+
+from data_pipeline.omni_fetch import checksum, fetch
 
 ARC = "allenai/ai2_arc/resolve/210d026faf9955653af8916fad021475a3f00453/"
 SOURCES = {
@@ -23,12 +26,41 @@ SOURCES = {
 }
 
 
+def resume_shard(url, target, digest):
+    """Keep verified-size range progress across network interruptions."""
+    part = target.with_suffix(".parquet.part")
+    for attempt in range(6):
+        offset = part.stat().st_size if part.exists() else 0
+        try:
+            with requests.get(url, stream=True, timeout=90,
+                              headers={"Range": f"bytes={offset}-", "Accept-Encoding": "identity"}) as r:
+                r.raise_for_status()
+                if r.status_code == 206:
+                    if not r.headers.get("Content-Range", "").startswith(f"bytes {offset}-"):
+                        raise ValueError("Server returned an unexpected offset")
+                elif offset:
+                    raise ValueError("Server did not resume the partial file")
+                with part.open("ab") as output:
+                    for block in r.iter_content(1024**2):
+                        output.write(block)
+            if checksum(part) != digest:
+                raise ValueError(f"Invalid hash for {target}")
+            part.replace(target)
+            return target
+        except requests.RequestException:
+            if attempt == 5:
+                raise
+            time.sleep(5*(attempt+1))
+
+
 def download(name):
     root = Path("train/runs/foundation")
     root.mkdir(exist_ok=True)
     path, digest = SOURCES[name]
     if name == "docs":
         output = fetch(path, root/"docs.zip", digest)
+    elif name == "education" and not (root/"education.parquet").exists():
+        output = resume_shard("https://huggingface.co/datasets/"+path, root/"education.parquet", digest)
     else:
         output = fetch("https://huggingface.co/datasets/"+path, root/f"{name}.parquet", digest)
     print(name, output.stat().st_size, flush=True)
