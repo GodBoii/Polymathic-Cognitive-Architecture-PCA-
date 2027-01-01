@@ -7,7 +7,7 @@ from data_pipeline.meaning_pairs import index
 
 
 class Meaning(nn.Module):
-    def __init__(self):
+    def __init__(self, *, grammar=False):
         super().__init__()
         years = torch.zeros(32767)
         for y in range(1600,2101):
@@ -15,6 +15,16 @@ class Meaning(nn.Module):
         self.register_buffer("years",years)
         self.embed = nn.Embedding(32767,48,padding_idx=0)
         self.local = nn.Conv1d(56,64,5,padding=2)
+        if grammar:
+            self.context = nn.Sequential(
+                nn.Conv1d(64, 192, 7, padding=3), nn.GELU(),
+                nn.Conv1d(192, 64, 7, padding=3),
+            )
+            # Start with the parent's exact predictions.
+            nn.init.zeros_(self.context[-1].weight)
+            nn.init.zeros_(self.context[-1].bias)
+        else:
+            self.context = None
         self.compare = nn.Linear(64*3+8,64)
         self.seed = nn.Linear(128,64)
         self.read = nn.Linear(64,64)
@@ -38,6 +48,9 @@ class Meaning(nn.Module):
                                 years.eq(earliest),years.gt(earliest)),2).float()*valid[:,:,None]
         emb = F.dropout(self.embed(ids),.18,self.training)
         z = F.gelu(self.local(torch.cat((emb,features),2).transpose(1,2)).transpose(1,2))
+        if self.context is not None:
+            tokens = z.masked_fill(~valid.unsqueeze(2), 0).transpose(1, 2)
+            z = z + self.context(tokens).transpose(1, 2)
         question,body = z[:,:32],z[:,32:]
         sim = body@question.transpose(1,2)/8+same.transpose(1,2).float()*3
         attention = sim.masked_fill(q.eq(0)[:,None,:],-1e4).softmax(2)
