@@ -64,6 +64,30 @@ def grounded_loss(model, sp, rows, outputs):
 
 
 @torch.inference_mode()
+def yes_no(session, question, context):
+    """Decode with the same context-first format as the BoolQ training batches."""
+    q = " ".join(question.split())
+    passage = " ".join(context.split())
+    if not q or not passage:
+        raise ValueError("Yes/no decoding requires both a question and a passage")
+    sp = session.sp
+    prompt = sp.encode(f"Context: {passage}\nQuestion: {q}\nAnswer:", add_bos=True)
+    choices = {tuple(sp.encode(answer, add_eos=True)): answer for answer in ("yes", "no")}
+    if len(prompt) + max(map(len, choices)) > 256:
+        raise ValueError("Shorten the passage to fit the 256-token decoder")
+    ids = torch.tensor([prompt], device=session.device)
+    prefix = ()
+    while True:
+        previous = ids.new_tensor([prefix])
+        scores = answer_logits(session.model.core, ids, previous)
+        prefix += (int(scores[0, -1].argmax()),)
+        if prefix in choices:
+            return choices[prefix]
+        if not any(seq[:len(prefix)] == prefix for seq in choices):
+            return "Unknown"
+
+
+@torch.inference_mode()
 def generate(session, question, context="", limit=32, *, require_span=False):
     from model_core.reader import features, batch
     from model_core.contrast import adjust_batch
