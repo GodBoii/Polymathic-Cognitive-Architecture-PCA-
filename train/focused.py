@@ -69,14 +69,42 @@ def varied_instruction(rng, words):
     return rng.choice(["", "Please respond briefly. ", "Output only the answer. "])+question, answer
 
 
-def prompt_batch(sp, examples, device):
-    pairs = [example(sp, dict(instruction=q, response=a, context="")) for q,a in examples]
-    ids = torch.tensor(np.stack([p[0] for p in pairs]), device=device, dtype=torch.long)
-    starts = torch.tensor([p[1] for p in pairs], device=device)
+def boolean_pairs(rng, names):
+    """Hold the question fixed and change only decisive evidence in each pair."""
+    a, b, c = rng.sample(names, 3)
+    verb = rng.choice(["visited", "called", "hired", "greeted", "helped"])
+    color, other = rng.sample(["green", "white", "purple", "black", "orange"], 2)
+    obj = rng.choice(["scarf", "bag", "cup", "hat", "bike"])
+    action = rng.choice(["leave", "sing", "dance", "run", "swim"])
+    pairs = [
+        (f"Was {b} {verb} by {a}?", f"{a} {verb} {b}.", f"{b} {verb} {a}."),
+        (f"Is the {obj} {color}?", f"The {obj} is {color}.", f"The {obj} is {other}."),
+        (f"Did {a} {action}?", f"{a} did {action}.", f"{a} did not {action}."),
+        (f"Did {a} finish before {b}?", f"{a} finished before {c}. {c} finished before {b}.",
+         f"{b} finished before {c}. {c} finished before {a}."),
+    ]
+    return [(q, passage, label) for q, pos, neg in pairs
+            for passage, label in ((pos, "yes"), (neg, "no"))]
+
+
+def masked_batch(ids, starts, device):
+    ids = ids.long()
     ids = ids[:, :int(ids.ne(3).sum(1).max())]
     labels = ids[:, 1:].clone()
-    labels[(torch.arange(1, ids.size(1), device=device)[None] < starts[:, None]) | labels.eq(3)] = -100
-    return ids, labels
+    labels[(torch.arange(1, ids.size(1), device=ids.device)[None] < starts[:, None]) | labels.eq(3)] = -100
+    return ids.to(device), labels.to(device)
+
+
+def contextual_batch(sp, examples, device):
+    pairs = [example(sp, dict(instruction=q, context=t, response=y)) for q, t, y in examples]
+    if not pairs or None in pairs:
+        raise ValueError("Missing or overlength training example")
+    ids = torch.from_numpy(np.stack([p[0] for p in pairs]))
+    return masked_batch(ids, torch.tensor([p[1] for p in pairs]), device)
+
+
+def prompt_batch(sp, examples, device):
+    return contextual_batch(sp, ((q, "", a) for q, a in examples), device)
 
 
 def answer_loss(core, ids, labels):
@@ -168,11 +196,11 @@ class Focus:
             batch = [pool[i] for i in ix]
         if task in ("nq", "boolq"):
             ids, starts = self.qa[task]
-            x = ids[batch].long()
-            x = x[:, :int(x.ne(3).sum(1).max())]
-            labels = x[:, 1:].clone()
-            labels[(torch.arange(1, x.size(1))[None] < starts[batch, None]) | labels.eq(3)] = -100
-            return answer_loss(model.core, x.cuda(), labels.cuda())
+            loss = answer_loss(model.core, *masked_batch(ids[batch], starts[batch], "cuda"))
+            if task == "boolq":
+                short = contextual_batch(data.sp, boolean_pairs(rng, self.names), "cuda")
+                loss = .65*loss + .35*answer_loss(model.core, *short)
+            return loss
         if task == "caption":
             pixels, boxes, _ = data.media.extra("scene", [(i,j) for i,j,_ in batch], "cuda")
             captions = torch.nn.utils.rnn.pad_sequence([tokens(t, 240) for _,_,t in batch],
