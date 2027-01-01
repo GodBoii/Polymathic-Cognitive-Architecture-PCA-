@@ -49,7 +49,7 @@ if __name__=="__main__":
     mode.add_argument("--question")
     mode.add_argument("--claim")
     parser.add_argument("--evidence")
-    parser.add_argument("--events",choices=["adapted","varied","grammar"],help="Experimental controlled event probes only")
+    parser.add_argument("--events",choices=["adapted","varied","grammar","grammar5m"],help="Experimental controlled event probes only")
     args = parser.parse_args()
     if args.events and not args.claim:
         parser.error("--events requires --claim and --evidence")
