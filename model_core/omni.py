@@ -43,7 +43,7 @@ class ObjectReader(nn.Module):
         if image.shape[1:] != (3, 128, 128):
             raise ValueError("Expected 128x128 RGB scenes")
         self.backbone.eval()
-        with torch.no_grad():
+        with torch.set_grad_enabled(torch.is_grad_enabled() and any(p.requires_grad for p in self.backbone.parameters())):
             x = ((image + 1) / 2 - self.mean) / self.std
             for i, layer in enumerate(self.backbone):
                 x = layer(x)
