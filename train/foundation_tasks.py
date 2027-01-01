@@ -64,8 +64,8 @@ def language_loss(core, ids, denoise):
 
 
 def pilot_loss(pilot, pool):
-    states = pool[torch.randint(len(pool), (96,), device="cuda")]
-    active = torch.ones(len(states), dtype=torch.bool, device="cuda")
+    states = pool[torch.randint(len(pool), (96,), device=pool.device)]
+    active = torch.ones(len(states), dtype=torch.bool, device=pool.device)
     steps = []
     for _ in range(9):
         logits, value = pilot(states)
