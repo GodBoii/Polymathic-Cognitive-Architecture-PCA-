@@ -54,11 +54,11 @@ def score(net, rows, threshold):
 
 
 @torch.inference_mode()
-def science_transfer(folder, device, threshold):
+def science_transfer(folder, device, threshold, checkpoints):
     rows = pq.read_table(folder / "snli_format-test.parquet").to_pylist()
     labels = {"entails": True, "entailment": True, "neutral": False}
     gold = torch.tensor([labels[r["gold_label"]] for r in rows], device=device)
-    for name in ("meaning.pt", "varied.pt", "grammar.pt"):
+    for name in ("meaning.pt", *checkpoints):
         base = name == "meaning.pt"
         net = restore(folder, device) if base else restore_event(folder, device, name)
         inputs = [(row["sentence2"], row["sentence1"]) for row in rows]
@@ -79,8 +79,11 @@ if __name__ == "__main__":
     rows.extend(("previous", *row) for row in PAIRS)
     rows.extend(("new prose", *row) for row in PROBES)
     rows.extend(("fresh prose", *row) for row in FRESH)
-    for name in ("varied.pt", "grammar.pt"):
+    checkpoints = ["varied.pt", "grammar.pt"]
+    if (folder / "grammar5m.pt").is_file():
+        checkpoints.append("grammar5m.pt")
+    for name in checkpoints:
         model = restore_event(folder, device, name)
         print(name, sum(p.numel() for p in model.parameters()))
         score(model, rows, threshold)
-    science_transfer(folder, device, threshold)
+    science_transfer(folder, device, threshold, checkpoints)
