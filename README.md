@@ -1,5 +1,13 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Grammar in the unified workspace
+
+The [121M model and continuous training guide](research/language_integration.md)
+cover the integrated reader, checkpoint comparisons and stop/resume commands.
+At step 750, the model accepted 2 of 256 mismatched passages, down from 40
+for the expanded parent. Correct accepted answers fell from 444 to 436 on
+1,024 reading questions. The previous models remain available.
+
 ## Expanded unified and grammar models
 
 The [component counts, training results and commands](research/expanded.md)
