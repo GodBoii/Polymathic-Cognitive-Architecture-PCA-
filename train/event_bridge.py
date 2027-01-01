@@ -89,7 +89,8 @@ def balanced(rng):
         yield f"{a} worked in {mid}",interval(a,c),interval(c,a)
 
 
-def run(folder,augmented=False,grammar=False):
+def run(folder,augmented=False,grammar=False,grammar5m=False):
+    grammar = grammar or grammar5m
     torch.manual_seed(1456)
     torch.set_num_threads(2)
     examples = list(interventions(random.Random(1456)))
@@ -98,9 +99,13 @@ def run(folder,augmented=False,grammar=False):
     if grammar:
         from data_pipeline.grammar import contrasts, variations
         from model_core.event_bridge import restore_event
-        parent = restore_event(folder, "cpu", "varied.pt")
-        model = Meaning(grammar=True)
-        model.load_state_dict({**model.state_dict(), **parent.state_dict()})
+        if grammar5m:
+            from model_core.expansion import GRAMMAR, expand
+            model = expand(restore_event(folder, "cpu", "grammar.pt"), GRAMMAR).train()
+        else:
+            parent = restore_event(folder, "cpu", "varied.pt")
+            model = Meaning(grammar=True)
+            model.load_state_dict({**model.state_dict(), **parent.state_dict()})
         model.cuda()
         examples.extend((q, pos, neg) for _, q, pos, neg in contrasts())
         examples.extend(variations())
@@ -108,8 +113,9 @@ def run(folder,augmented=False,grammar=False):
         model = restore(folder,"cuda").train()
     x = torch.tensor([[encode(*bind(q,s)) for s in (pos,neg)] for q,pos,neg in examples],
                      dtype=torch.int16,device="cuda")
-    opt = torch.optim.AdamW(model.parameters(),lr=.00065 if grammar else .001)
-    for epoch in range(6):
+    rate = .00008 if grammar5m else (.00065 if grammar else .001)
+    opt = torch.optim.AdamW(model.parameters(),lr=rate)
+    for epoch in range(2 if grammar5m else 6):
         total = 0.
         for ids in torch.randperm(len(x),device="cuda").split(112):
             batch = x[ids].flatten(0,1)
@@ -125,7 +131,7 @@ def run(folder,augmented=False,grammar=False):
         print(epoch+1,len(examples),float(total),flush=True)
     path = folder/("varied.pt" if augmented else "events.pt")
     if grammar:
-        path = folder/"grammar.pt"
+        path = folder/("grammar5m.pt" if grammar5m else "grammar.pt")
     torch.save(model.cpu().state_dict(),path.with_suffix(".tmp"))
     path.with_suffix(".tmp").replace(path)
 
@@ -136,5 +142,6 @@ if __name__=="__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--augmented",action="store_true")
     mode.add_argument("--grammar",action="store_true")
+    mode.add_argument("--grammar5m",action="store_true")
     args = parser.parse_args()
-    run(Path("train/runs/meaning"),args.augmented,args.grammar)
+    run(Path("train/runs/meaning"),args.augmented,args.grammar,args.grammar5m)
