@@ -1,5 +1,12 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Additional training data
+
+[New data sources, checkpoint comparisons and resume commands](research/supplement.md)
+cover factual questions, yes/no comprehension, unanswerable questions and
+human image captions. The first 240 additional updates improved yes/no
+responses, though they still trail the majority baseline.
+
 ## Focused generation training
 
 [Training schedule, samples protocol and checkpoint results](research/focused.md)
