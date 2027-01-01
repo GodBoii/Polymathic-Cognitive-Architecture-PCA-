@@ -31,7 +31,7 @@ def read(session,examples,*,depth=1):
     prompts = [torch.tensor(session.sp.encode("Question: "+q+"\nAnswer:",add_bos=True))
                for q,_ in examples]
     p = torch.nn.utils.rnn.pad_sequence(prompts,batch_first=True,padding_value=3).to(session.device)
-    history,pairs = session.model(x,qids,p)
+    history,pairs = session.model(x,qids,p,texts=[(doc["context"],q) for q,doc in examples])
     if hasattr(session.model,"contrast"):
         history = adjust_batch(history,session.model.contrast,session.contrast_scale,
                                [(doc["context"],q) for q,doc in examples],pairs)
