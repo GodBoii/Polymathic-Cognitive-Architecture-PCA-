@@ -35,19 +35,21 @@ class JointPCA(IntegratedPCA):
         self.energy = SpanEnergy()
         self.fusion = (.35,.2)
 
-    def analyze(self,x,q,prompt,rounds=3,adaptive=False):
+    def analyze(self,x,q,prompt,rounds=3,adaptive=False,*,texts=None):
         history,values,question = self.reader.inspect_passage(x,q)
         residual = self.energy(values,question,x)
         features,valid,pairs,dense,best = proposals(history,x,q,values,32,residual)
         recall = self.recall.think(prompt)[0]
         latent = (self.core.question_memory(prompt)-self.core.latent_seed).mean(1)
-        trace = self.workspace(features,valid,question,recall,latent,rounds=rounds,adaptive=adaptive)
+        bridge = getattr(self.workspace, "language", None)
+        signal = bridge(texts, pairs) if bridge is not None else None
+        trace = self.workspace(features,valid,question,recall,latent,rounds=rounds,adaptive=adaptive,language=signal)
         # The verifier used to decide only whether to emit the top-ranked answer.
         alpha,beta = self.fusion
         fused = [(alpha*rank + (1-alpha)*best + beta*F.logsigmoid(check),check,related)
                  for rank,check,related in trace]
         return fused,pairs,dense,valid
 
-    def forward(self,x,q,prompt,rounds=3,adaptive=False):
-        trace,pairs,_,_ = self.analyze(x,q,prompt,rounds,adaptive)
+    def forward(self,x,q,prompt,rounds=3,adaptive=False,*,texts=None):
+        trace,pairs,_,_ = self.analyze(x,q,prompt,rounds,adaptive,texts=texts)
         return trace,pairs
