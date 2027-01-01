@@ -19,7 +19,7 @@ def choose(session,rows):
     for i in range(0,len(rows),32):
         chunk = mix(rows,i,32,32)
         x,q,p,gold,pos = prepare(chunk,session.sp,session.device)
-        trace,pairs,_,valid = session.model.analyze(x,q,p)
+        trace,pairs,_,valid = session.model.analyze(x,q,p,texts=[(t,s) for t,s,_ in chunk])
         trace = adjust_batch(trace,session.model.contrast,session.contrast_scale,
                              [(t,s) for t,s,_ in chunk],pairs)
         winner,score = decision(trace,session.power)
