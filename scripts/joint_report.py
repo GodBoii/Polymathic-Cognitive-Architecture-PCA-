@@ -21,7 +21,7 @@ def report(session,rows,strict):
     for i in range(0,len(rows),32):
         mixed = mix(rows,i,32,32)
         x,q,p,_,_ = prepare(mixed,session.sp,session.device)
-        trace,pairs = session.model(x,q,p)
+        trace,pairs = session.model(x,q,p,texts=[(t,s) for t,s,_ in mixed])
         winner,confidence = decision(trace,session.power)
         strong = decision(trace)[1]
         indices = pairs[torch.arange(len(mixed),device=pairs.device),winner]
