@@ -80,7 +80,7 @@ def resume(path, model, state, opt, rng):
 
 
 def train(root, limit, interval, focused=False, supplement=False, reasoning=False, direct=False, autonomous=False,
-          integrate=False):
+          integrate=False, transfer=False):
     torch.set_num_threads(2)
     torch.manual_seed(981)
     rng = random.Random(981)
@@ -108,6 +108,9 @@ def train(root, limit, interval, focused=False, supplement=False, reasoning=Fals
         if control and control.get("factual"):
             from train.factual_memory import attach
             attach(model, opt, state)
+        if control and control.get("transfer"):
+            from train.transfer import attach as attach_transfer
+            attach_transfer(model, opt, state)
         step, seen, counts = resume(path, model, state, opt, rng)
         if control and "counts" in control:
             counts = Counter(control["counts"])
@@ -145,6 +148,21 @@ def train(root, limit, interval, focused=False, supplement=False, reasoning=Fals
         slot = "B" if control["slot"] == "A" else "A"
         persist(folder/"auto", slot, model, state, opt, rng, step, seen, counts)
         write_json(folder/"auto/control.json", dict(control, slot=slot, factual=True))
+    if transfer and not control:
+        raise RuntimeError("Composition requires an accepted integrated checkpoint")
+    if transfer and control.get("transfer_revision", 0) < 2:
+        from train.transfer import attach as attach_transfer, fit
+        from train.autonomous import persist, write_json
+        if not control or not control.get("factual") or stop.exists() or on_battery():
+            raise RuntimeError("Composition requires an integrated checkpoint, AC power and no STOP marker")
+        if not hasattr(model.workspace, "transfer"):
+            attach_transfer(model, opt, state)
+        fit(model, folder/"auto/web")
+        seen.update(k for k,p in model.named_parameters() if k.startswith("workspace.transfer.") and p.grad is not None)
+        opt.zero_grad(set_to_none=True)
+        slot = "B" if control["slot"] == "A" else "A"
+        persist(folder/"auto", slot, model, state, opt, rng, step, seen, counts)
+        write_json(folder/"auto/control.json", dict(control, slot=slot, transfer=True, transfer_revision=2))
     if hasattr(model.workspace, "factual"):
         parameters = dict(model.named_parameters())
         print("integrated parameters", sum(p.numel() for p in parameters.values()), flush=True)
@@ -197,6 +215,13 @@ def train(root, limit, interval, focused=False, supplement=False, reasoning=Fals
         if coach:
             lesson = coach.objective(step, counts)
             (.9 * lesson).backward()
+            if hasattr(model.workspace, "transfer") and step % 4 == 0:
+                from train.transfer import exercises, encode
+                prompts, operations = exercises(rng.getrandbits(32), 48)
+                scores = model.workspace.transfer.program(encode(prompts, "cuda"))
+                program_loss = torch.nn.functional.cross_entropy(scores, torch.tensor(operations, device="cuda"))
+                (.1 * program_loss).backward()
+                extra["program_loss"] = float(program_loss.detach())
             if getattr(coach, "memory_rows", None):
                 from train.factual_memory import rehearse
                 memory_loss = rehearse(model.workspace, coach.memory_rows, rng)
@@ -258,10 +283,12 @@ if __name__ == "__main__":
     parser.add_argument("--autonomous", action="store_true",
                         help="Select lessons and gate checkpoints. --until counts attempted updates in this run")
     parser.add_argument("--integrate", action="store_true", help="Warm-start factual memory on the accepted model")
+    parser.add_argument("--transfer", action="store_true", help="Learn operations over integrated factual memories")
     args = parser.parse_args()
     if args.until < 0 or args.interval < 1:
         parser.error("Use a nonnegative step limit and positive checkpoint interval")
     root = Path("train/runs")
     with FileLock(root/"private/foundation.lock", timeout=0):
         train(root, args.until, args.interval, args.focused or args.supplement, args.supplement,
-              args.reasoning, args.direct, args.autonomous or args.integrate, args.integrate)
+              args.reasoning, args.direct, args.autonomous or args.integrate or args.transfer,
+              args.integrate, args.transfer)
