@@ -178,6 +178,12 @@ def train(root, limit, interval, focused=False, supplement=False, reasoning=Fals
         if coach:
             lesson = coach.objective(step, counts)
             (.9 * lesson).backward()
+            if coach.active == "web_facts":
+                counts["online_batches"] += 1
+            if coach.anchors.rows:
+                penalty = coach.anchors.penalty(model.core, step-coach.start)
+                (1.5 * penalty).backward()
+                extra["retention_kl"] = float(penalty.detach())
             extra.update(cycle=coach.cycle, target=coach.target, practice=coach.active,
                          lesson=float(lesson.detach()))
         norm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1., error_if_nonfinite=True)
