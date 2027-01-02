@@ -46,6 +46,10 @@ class TopicDecoder(nn.Module):
     @torch.inference_mode()
     def answer(self, questions):
         scores = self(features(questions).to(self.output.weight.device))
+        return self.decode(scores)
+
+    @staticmethod
+    def decode(scores):
         values, indices = scores.log_softmax(-1).max(-1)
         answers = []
         for tokens, confidence in zip(indices.tolist(), values.tolist(), strict=True):
