@@ -1,5 +1,11 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Composing facts and recognizing missing information
+
+[The transfer study](research/transfer.md) compares two generations of the
+operation classifier with the integrated parent. On 60 fresh combinations
+and phrasings the revision answered 48 correctly and declined 12.
+
 ## Integrated factual memory
 
 The [123.48M model and matched evaluations](research/integrated_facts.md)
