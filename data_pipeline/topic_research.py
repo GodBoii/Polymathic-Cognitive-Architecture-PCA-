@@ -63,9 +63,15 @@ def planets():
             yield "planet", subject, date, matches == {date}, [left, right]
 
 
-def books(topic, links, errors):
+def books(topic, links, errors, page=1):
     url = BOOKS + urlencode(dict(languages="en", topic=topic) if topic else dict(languages="en"))
-    raw, left = read(url)
+    try:
+        raw, left = read(url)
+    except ERRORS as error:
+        if not topic:
+            raise
+        errors.append("Book topic unavailable, trying popular titles: "+str(error)[:80])
+        raw, left = read(BOOKS + urlencode(dict(languages="en", page=page)))
     checked = set()
     for row in json.loads(raw)["results"]:
         title = clean(row["title"])
@@ -146,7 +152,7 @@ def refresh(folder=ROOT, force=False):
             index = next((i for i,t in enumerate(queue) if t not in SEEDS), 0) if len(visited)%2 else 0
             topic = queue.pop(index)
             links, errors = [], []
-            for name, stream in (("planet", planets()), ("book", books(topic if visited else "", links, errors)),
+            for name, stream in (("planet", planets()), ("book", books(topic if visited else "", links, errors, len(visited)+1)),
                                  ("paper", papers(topic, links, errors))):
                 try:
                     merge(records, stream, now)
