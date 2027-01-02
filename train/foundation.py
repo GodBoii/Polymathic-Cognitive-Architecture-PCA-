@@ -180,6 +180,8 @@ def train(root, limit, interval, focused=False, supplement=False, reasoning=Fals
             (.9 * lesson).backward()
             if coach.active == "web_facts":
                 counts["online_batches"] += 1
+            if coach.active == "research":
+                counts["research_batches"] += 1
             if coach.anchors.rows:
                 penalty = coach.anchors.penalty(model.core, step-coach.start)
                 (1.5 * penalty).backward()
