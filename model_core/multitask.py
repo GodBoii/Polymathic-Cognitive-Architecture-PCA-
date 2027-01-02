@@ -77,7 +77,7 @@ class ActionDuration(nn.Module):
 
 class MultitaskPCA(JointPCA):
     def __init__(self,width,layers,entities,vocabulary,task_skip=False,action_context=False,ordinal=False,
-                 transitions=False,duration=False,expanded=False,language=False):
+                 transitions=False,duration=False,expanded=False,language=False,factual=False):
         super().__init__(width,layers)
         self.contrast = Contrast()
         self.matcher = MediaMatch(width)
@@ -108,6 +108,9 @@ class MultitaskPCA(JointPCA):
         if language:
             from model_core.grammar_bridge import LanguageWorkspace
             self.workspace.language = LanguageWorkspace()
+        if factual:
+            from model_core.factual_memory import FactualMemory
+            self.workspace.factual = FactualMemory()
 
     def actions(self,x,history):
         if history.ndim!=2 or not 1<=history.size(1)<=65:
