@@ -1,5 +1,12 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Research and offline fact recall
+
+[Catalog discovery, offline answers and checkpoint comparisons](research/topic_research.md)
+cover exoplanet discovery years, authorship and publication dates. Use
+`scripts.focused_answer --topic` for the small independent head, or
+`--accepted` for the unified model. Both can be run without verification.
+
 ## Online discovery and regression checks
 
 The [source verification and trial report](research/web_learning.md) covers
