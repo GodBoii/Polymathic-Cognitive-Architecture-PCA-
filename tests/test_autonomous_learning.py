@@ -63,9 +63,12 @@ class LearningTests(unittest.TestCase):
             coach.before = [scores(), scores()]
             coach.model = coach.tasks = coach.lessons = coach.dev = coach.state = coach.rng = None
             class Optimizer:
+                param_groups = []
                 def zero_grad(self, **kwargs):
                     pass
             coach.opt = Optimizer()
+            coach.rates = []
+            coach.scale = .35
             with patch("train.autonomous.evaluate", side_effect=[scores(2.), scores(4.)]), \
                     patch("train.foundation.resume", return_value=(20, set(), {})) as restore:
                 self.assertEqual(coach.finish(25, set(), {}), 20)
