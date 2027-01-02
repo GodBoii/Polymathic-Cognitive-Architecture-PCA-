@@ -1,6 +1,5 @@
 """Closed-loop lesson selection and two-slot checkpoint promotion for PCA."""
 import json
-import random
 import shutil
 
 import numpy as np
@@ -25,6 +24,26 @@ def current(folder):
     if data["slot"] not in ("A", "B"):
         raise ValueError("Invalid autonomous checkpoint slot")
     return data
+
+
+def replay_skills(folder, cycle, available, target):
+    """Replay regressions with fresh training examples, never validation rows."""
+    priorities = {}
+    for offset in range(1, min(3, cycle) + 1):
+        path = folder/f"cycle-{cycle-offset:06}.json"
+        previous = json.loads(path.read_text(encoding="utf8"))
+        if previous["accepted"]:
+            break
+        # The confirmation scores only determine acceptance, never lesson choice.
+        for name, old in previous["before"][0].items():
+            if name == target or name not in available:
+                continue
+            new = previous["after"][0][name]
+            drop = old["accuracy"]-new["accuracy"]
+            rise = (new["loss"]-old["loss"])/(old["loss"]+.1)
+            if drop > .04 or rise > .04:
+                priorities[name] = max(priorities.get(name, 0), (max(drop, rise))/offset)
+    return sorted(priorities, key=priorities.get, reverse=True)[:3]
 
 
 def persist(folder, slot, model, state, opt, rng, step, seen, counts):
@@ -77,24 +96,40 @@ class Coach:
                        for split in (0, 1)]
         skills = {k:v for k,v in self.before[0].items() if k not in ("language", "spans")}
         self.target = weakness(skills, self.control["recent"])
-        self.batch = []
-        if self.target in self.lessons.pool or self.target in ("arithmetic", "instructions"):
-            self.batch = self.lessons.training(self.target, self.cycle, 4*self.duration)
+        self.replay = replay_skills(self.folder, self.cycle, self.before[0], self.target)
+        self.batches = {}
+        for name in [self.target, *self.replay]:
+            if name in self.lessons.pool or name in ("arithmetic", "instructions"):
+                self.batches[name] = self.lessons.training(name, self.cycle, 4*self.duration)
         print(json.dumps(dict(cycle=self.cycle, baseline=step, target=self.target,
-                              diagnostic=skills, training_rows=len(self.batch))), flush=True)
+                              diagnostic=skills, replay=self.replay,
+                              pools={k:len(v) for k,v in self.batches.items()})), flush=True)
 
     def objective(self, step, counts):
         task, i = self.target, step-self.start
-        if self.batch:
-            rows = [self.batch[(4*i+j) % len(self.batch)] for j in range(4)]
+        if self.replay and i % 3 == 2:
+            task = self.replay[(i//3) % len(self.replay)]
+            i //= 3*len(self.replay)
+        elif self.replay:
+            i -= i//3
+        self.active = task
+        if task in self.batches:
+            batch = self.batches[task]
+            rows = [batch[(4*i+j) % len(batch)] for j in range(4)]
             inputs = contextual_batch(self.tasks.sp, rows, "cuda")
             return answer_loss(self.model.core, *inputs)
         if task == "facts":
             ids, starts = self.direct.data["new"]
             ix = self.rng.sample(range(len(ids)), 8)
             return answer_loss(self.model.core, *masked_batch(ids[ix], starts[ix], "cuda"))
-        if task == "reading":
-            return self.tasks.loss(self.model, "reading", self.rng)
+        if task in ("reading", "av"):
+            return self.tasks.loss(self.model, task, self.rng)
+        if task == "spans":
+            return self.tasks.loss(self.model, "qa", self.rng)
+        if task == "language":
+            from train.foundation_tasks import language_loss
+            _, ids = self.tasks.streams.batch(self.rng, name="simple")
+            return language_loss(self.model.core, ids, False)
         # Preserve a separate sampling position for added image/instruction practice.
         return self.focus.loss(self.model, task, self.rng,
                                {"focus/"+task: self.control["attempts"]+i})
@@ -115,7 +150,8 @@ class Coach:
             restored, _, _ = resume(self.folder/slot/"resume.pt", self.model, self.state, self.opt, self.rng)
             if restored != self.start:
                 raise RuntimeError("Failed to restore accepted step")
-        report = dict(cycle=self.cycle, target=self.target, parent=self.start, candidate=step,
+        report = dict(cycle=self.cycle, target=self.target, replay=getattr(self, "replay", []),
+                      parent=self.start, candidate=step,
                       accepted=passed, decisions=decisions, before=self.before, after=after)
         write_json(self.folder/f"cycle-{self.cycle:06}.json", report)
         self.commit(dict(slot=slot, step=step if passed else self.start, cycle=self.cycle+1,
