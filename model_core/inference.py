@@ -46,6 +46,7 @@ class Session:
         if self.multitask:
             from model_core.multitask import MultitaskPCA
             self.model = MultitaskPCA(**state["config"])
+            self.model.separate_evidence = "direct_start" in state
             self.schema = state["schema"]
         else:
             self.model = (JointPCA if joint else IntegratedPCA)(**state["config"])
