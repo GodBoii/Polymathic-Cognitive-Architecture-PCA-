@@ -15,10 +15,15 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--raw", action="store_true", help="Allow unsupported text in passage mode")
     mode.add_argument("--yes-no", action="store_true", help="Use the context-first yes/no decoder")
-    parser.add_argument("--bundle", type=Path, default=Path("train/runs/private/foundation/latest.pt"))
+    weights = parser.add_mutually_exclusive_group()
+    weights.add_argument("--bundle", type=Path, default=Path("train/runs/private/foundation/latest.pt"))
+    weights.add_argument("--accepted", action="store_true", help="Use the autonomous controller's accepted weights")
     args = parser.parse_args()
     if args.yes_no and not args.context.strip():
         parser.error("--yes-no requires --context")
+    if args.accepted:
+        from scripts.learning_status import status
+        args.bundle = Path(status(Path("train/runs/private/foundation/auto"))["model"])
     torch.set_num_threads(2)
     with Session(args.bundle, device="cpu") as session:
         if args.yes_no:
