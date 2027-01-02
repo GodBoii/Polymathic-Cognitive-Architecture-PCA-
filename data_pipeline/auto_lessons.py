@@ -132,6 +132,15 @@ class Lessons:
         from data_pipeline.web_facts import latest, refresh
         web = self.folder/"web"
         refresh(web)
+        from data_pipeline.topic_research import lessons, refresh as research
+        research(web)
+        from train.topic_memory import update
+        update(web)
+        self.pool.pop("research", None)
+        topics = lessons(web, self.sp)
+        if min(map(len, topics.values())) >= 8:
+            self.pool["research"] = topics
+            print(json.dumps(dict(source="research", counts=[len(topics[i]) for i in range(3)])), flush=True)
         self.pool.pop("web_facts", None)
         online = defaultdict(list)
         for data in latest(web):
