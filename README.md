@@ -1,5 +1,12 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Online discovery and regression checks
+
+The [source verification and trial report](research/web_learning.md) covers
+automatic dataset discovery, factual checks, rejection analysis and the first
+promotion. Use `scripts.focused_answer --accepted --verify` for supported
+element and capital questions. Raw answers can still be incorrect.
+
 ## Autonomous learning
 
 The [controller guide](research/autonomous_learning.md) explains lesson selection,
