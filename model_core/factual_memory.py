@@ -70,8 +70,23 @@ class FactualMemory(nn.Module):
 def recall(workspace, question):
     if not hasattr(workspace, "factual"):
         return None
+    if hasattr(workspace, "transfer"):
+        composed = workspace.transfer.resolve(workspace, question)
+        if composed is not None:
+            return composed
     normalized = rephrase(question)
     if normalized is None:
         return None
+    if hasattr(workspace, "transfer"):
+        from model_core.transfer import PROMPTS
+        for kind, template in PROMPTS.items():
+            left, right = template.split("{}")
+            if normalized.startswith(left) and normalized.endswith(right):
+                subject = normalized[len(left):-len(right)]
+                if not workspace.transfer.supports(subject, kind):
+                    return "Unknown"
+                break
+        else:
+            return "Unknown"
     text, score = workspace.factual.answers([normalized], workspace.refine)[0]
     return text if text != "Unknown" and score >= .9 else "Unknown"
