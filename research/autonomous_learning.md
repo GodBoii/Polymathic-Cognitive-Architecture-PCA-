@@ -1,5 +1,7 @@
 # Autonomous PCA training
 
+The [online discovery and regression report](web_learning.md) supersedes the original source and interval settings below. Use `auto4.log` and `--autonomous --interval 96` for the current run.
+
 The controller continues the [121M direct-answer trainer](direct_answers.md) on a single GPU. Its unit of progress is a completed comparison. Live optimizer steps can repeat after a rollback. The original direct-run files stay intact. The controller manages accepted weights in two alternating local directories under `train/runs/private/foundation/auto`.
 
 ## Running and inspecting
