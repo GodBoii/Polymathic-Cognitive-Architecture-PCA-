@@ -105,6 +105,9 @@ class Coach:
         for group in self.opt.param_groups:
             group["lr"] *= self.scale
         self.web = self.lessons.pool.get("web_facts", {}).get(2, [])
+        self.research = self.lessons.pool.get("research", {}).get(2, [])
+        self.minority = [row for row in self.research if "discovered" not in row[0]
+                         and not row[0].startswith("Give the discovery year")]
         self.batches = {}
         for name in [self.target, *self.replay]:
             if name in self.lessons.pool or name in ("arithmetic", "instructions"):
@@ -116,6 +119,11 @@ class Coach:
 
     def objective(self, step, counts):
         task, i = self.target, step-self.start
+        if self.research and task != "research" and i % 8 == 3:
+            self.active = "research"
+            rows = self.rng.sample(self.research, 2) + self.rng.sample(
+                self.minority if len(self.minority) >= 2 else self.research, 2)
+            return answer_loss(self.model.core, *contextual_batch(self.tasks.sp, rows, "cuda"))
         if self.web and task != "web_facts" and i % 8 == 7:
             self.active = "web_facts"
             rows = self.rng.sample(self.web, 4)
