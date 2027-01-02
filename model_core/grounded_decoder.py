@@ -101,6 +101,11 @@ def generate(session, question, context="", limit=32, *, require_span=False):
     if not question.strip() or not 1 <= limit <= 64:
         raise ValueError("Expected a question and a limit from 1 to 64")
     model, sp = session.model, session.sp
+    if not context:
+        from model_core.factual_memory import recall
+        answer = recall(model.workspace, question)
+        if answer is not None:
+            return answer
     prompt = prompt_ids(sp, [question], session.device)
     if prompt.size(1) + limit > 256:
         raise ValueError("Question exceeds decoder capacity")
