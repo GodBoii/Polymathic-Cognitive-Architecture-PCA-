@@ -107,15 +107,35 @@ def prompt_batch(sp, examples, device):
     return contextual_batch(sp, ((q, "", a) for q, a in examples), device)
 
 
-def answer_loss(core, ids, labels):
+def response_cost(core, ids, labels):
     starts = labels.ne(-100).long().argmax(1)+1
     prompt = ids[:, :int(starts.max())]
     prompt = prompt.masked_fill(torch.arange(prompt.size(1), device=ids.device)[None] >= starts[:, None], 3)
     logits = core.piece_logits(ids[:, :-1], core.question_memory(prompt))
     token = F.cross_entropy(logits.transpose(1, 2), labels, ignore_index=-100, reduction="none")
     per_row = token.sum(1) / labels.ne(-100).sum(1).clamp_min(1)
-    first = token.gather(1, starts[:, None]-1).mean()
-    return per_row.mean() + .35*first
+    first = token.gather(1, starts[:, None]-1).flatten()
+    return per_row + .35*first
+
+
+def answer_loss(core, ids, labels):
+    return response_cost(core, ids, labels).mean()
+
+
+def reasoning_loss(core, sp, batch, rng):
+    from data_pipeline.reasoning_pairs import render
+    examples = []
+    for item in batch:
+        question, passage, gold = render(item, rng, show_choices=rng.random() < .65)
+        wrong = rng.choice([w for w in item["options"] if w != gold])
+        # Keep both alternatives under the same token limit and prompt.
+        if any(example(sp, dict(instruction=question, context=passage, response=a)) is None
+               for a in (gold, wrong)):
+            question = item["question"]
+        examples.extend([(question, passage, gold), (question, passage, wrong)])
+    costs = response_cost(core, *contextual_batch(sp, examples, "cuda"))
+    positive, negative = costs.view(-1, 2).unbind(1)
+    return positive.mean() + .3*F.softplus(positive-negative).mean()
 
 
 def object_crops(image, boxes):
@@ -157,7 +177,7 @@ class Focus:
     cycle = ("english", "image", "instruction", "grounded", "practice", "image",
              "english", "order", "instruction", "image", "practice", "grounded")
 
-    def __init__(self, root, tasks, supplement=False):
+    def __init__(self, root, tasks, supplement=False, reasoning=False):
         self.tasks = tasks
         self.words = sorted({w.lower() for _, question, _ in tasks.rows
                              for w in question.split() if 3 <= len(w) <= 8 and w.isascii() and w.isalpha()})
@@ -182,6 +202,15 @@ class Focus:
             for name, file in (("caption", "paired-scenes"), ("unsupported", "unsupported")):
                 with (root/"foundation"/f"{file}.jsonl").open(encoding="utf8") as f:
                     self.pools[name] = [json.loads(line) for line in f]
+            if reasoning:
+                self.cycle += ("commonsense", "qasc", "quartz")
+                for source in self.cycle[-3:]:
+                    self.pools[source] = []
+                with (root/"foundation/reasoning.jsonl").open(encoding="utf8") as f:
+                    for line in f:
+                        row = json.loads(line)
+                        if row["split"] == 0:
+                            self.pools[row["source"]].append(row)
             if any(not pool for pool in self.pools.values()):
                 raise ValueError("Missing supplemental training rows")
         print("focus pools", {k:len(v) for k,v in self.pools.items()}, flush=True)
@@ -190,10 +219,13 @@ class Focus:
         data = self.tasks
         if task in self.pools:
             size = {"english":16, "image":5, "instruction":6, "grounded":6,
-                    "nq":12, "boolq":5, "caption":5, "unsupported":4}[task]
+                    "nq":12, "boolq":5, "caption":5, "unsupported":4,
+                    "commonsense":3, "qasc":3, "quartz":3}[task]
             pool = self.pools[task]
             ix = traversal(len(pool), size, counts["focus/"+task]*size, 79)
             batch = [pool[i] for i in ix]
+        if task in ("commonsense", "qasc", "quartz"):
+            return reasoning_loss(model.core, data.sp, batch, rng)
         if task in ("nq", "boolq"):
             ids, starts = self.qa[task]
             loss = answer_loss(model.core, *masked_batch(ids[batch], starts[batch], "cuda"))
