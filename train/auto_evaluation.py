@@ -77,26 +77,32 @@ def retention(model, tasks, cycle, split):
         selected = [pool[i] for i in indices(len(pool))]
         results[name] = summarize([score_batch(model.core, *tasks.media.extra(group, selected[i:i+4], "cuda"))
                                    for i in range(0, len(selected), 4)])
-    rows = [tasks.dev[i] for i in indices(len(tasks.dev))]
+    half = len(tasks.dev)//2
+    positions = rng.sample(range(split*half, (split+1)*half), min(96,half))
+    rows = [tasks.dev[i] for i in positions]
     correct = invalid = total = 0
     for i in range(0, len(rows), 6):
         mixed = mix(rows, i, 6, 6)
         (trace, pairs, _, valid), gold, positive = answers(model, tasks.sp, mixed, tasks.scale)
-        winner, confidence = decision(trace)
+        winner, confidence = decision(trace, model.validation_power)
         hits = shortlist(gold, pairs, valid).gather(1, winner[:, None]).flatten()
         correct += int(hits.sum())
         invalid += int(((confidence >= model.threshold) & ~positive).sum())
         total += int((~positive).sum())
-    results["spans"] = dict(accuracy=correct/len(rows), loss=invalid/max(1,total), n=len(rows))
+    results["spans"] = dict(accuracy=correct/len(rows), loss=invalid/max(1,total), n=len(rows),
+                            wrong=invalid, mismatched=total)
 
     pool = tasks.media.extended["scene"][1]
-    selected = rng.sample(pool[split::2], 8)
-    x, _, caption = tasks.media.extra("scene", selected, "cuda")
-    z = model.core.encode(text=caption, mask=caption.ne(3))
-    rendered = model.image(model.core.high_resolution(z), z)
-    errors = (rendered-x).abs().flatten(1).mean(1)
-    wrong = (rendered-x.roll(1, 0)).abs().flatten(1).mean(1)
-    results["image"] = dict(accuracy=float((errors < wrong).float().mean()), loss=float(errors.mean()), n=len(x))
+    selected = rng.sample(pool[split::2], 32)
+    images = []
+    for i in range(0, 32, 8):
+        x, _, caption = tasks.media.extra("scene", selected[i:i+8], "cuda")
+        z = model.core.encode(text=caption, mask=caption.ne(3))
+        rendered = model.image(model.core.high_resolution(z), z)
+        errors = (rendered-x).abs().flatten(1).mean(1)
+        wrong = (rendered-x.roll(1, 0)).abs().flatten(1).mean(1)
+        images.append(torch.stack(((errors < wrong).float(), errors), 1))
+    results["image"] = summarize(images)
     av = tasks.media.extended["av"][1]
     ix = rng.sample(av[split::2], 16)
     wave, frames, labels, _, _ = tasks.media.extra("av", ix, "cuda")
