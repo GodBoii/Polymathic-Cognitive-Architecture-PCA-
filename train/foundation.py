@@ -79,7 +79,7 @@ def resume(path, model, state, opt, rng):
     return data["step"], set(data["seen"]), Counter(data["counts"])
 
 
-def train(root, limit, interval, focused=False, supplement=False, reasoning=False):
+def train(root, limit, interval, focused=False, supplement=False, reasoning=False, direct=False):
     torch.set_num_threads(2)
     torch.manual_seed(981)
     rng = random.Random(981)
@@ -95,6 +95,8 @@ def train(root, limit, interval, focused=False, supplement=False, reasoning=Fals
     step, seen, counts = 0, set(), Counter()
     if (folder/"resume.pt").exists():
         step, seen, counts = resume(folder/"resume.pt", model, state, opt, rng)
+    if direct:
+        reasoning = True
     if reasoning:
         supplement = focused = True
         counts.setdefault("reasoning_start", step)
@@ -107,6 +109,12 @@ def train(root, limit, interval, focused=False, supplement=False, reasoning=Fals
             state["supplement_start"] = counts["supplement_start"]
         counts.setdefault("focus_start", step)
         state["focus_start"] = counts["focus_start"]
+    if direct:
+        from train.direct_answers import DirectAnswers, conditioned_loss
+        direct_data = DirectAnswers(root, focus)
+        counts.setdefault("direct_start", step)
+        state["direct_start"] = counts["direct_start"]
+        model.separate_evidence = True
     print("start", step, "parent", state["language_step"], flush=True)
     stop = folder/"STOP"
     while not stop.exists() and (not limit or step < limit):
@@ -141,6 +149,12 @@ def train(root, limit, interval, focused=False, supplement=False, reasoning=Fals
             counts["focus/"+kind] += 1
             counts["windows/"+source] += len(ids)
             extra = dict(focus=kind, focus_loss=float(auxiliary.detach()))
+        if direct:
+            name, (x, labels) = direct_data.batch(step-counts["direct_start"], counts)
+            direct_loss = conditioned_loss(model.core, x, labels, direct_data.whitespace)
+            (.8 * direct_loss).backward()
+            counts["direct/"+name] += len(x)
+            extra.update(direct=name, direct_loss=float(direct_loss.detach()))
         norm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1., error_if_nonfinite=True)
         if len(seen) < len(parameters):
             for name, param in parameters.items():
@@ -157,6 +171,8 @@ def train(root, limit, interval, focused=False, supplement=False, reasoning=Fals
                                   denoise=denoise, text=text_loss, norm=float(norm), **extra,
                                   tensors=len(seen), peak_mib=torch.cuda.max_memory_allocated()//2**20)), flush=True)
         early = focused and step-start in (48, 240, 960)
+        if direct:
+            early = step-counts["direct_start"] in (48, 240, 960)
         if early or step % interval == 0 or step == len(CYCLE) or step == limit or stop.exists():
             missing = sorted(parameters.keys()-seen)
             print(json.dumps(dict(checkpoint=step, missing=missing, counts=counts)), flush=True)
@@ -175,9 +191,11 @@ if __name__ == "__main__":
     parser.add_argument("--focused", action="store_true")
     parser.add_argument("--supplement", action="store_true", help="Use additional QA and natural image captions")
     parser.add_argument("--reasoning", action="store_true", help="Include supplemental data and paired reasoning training")
+    parser.add_argument("--direct", action="store_true", help="Include reasoning and independent answer updates")
     args = parser.parse_args()
     if args.until < 0 or args.interval < 1:
         parser.error("Use a nonnegative step limit and positive checkpoint interval")
     root = Path("train/runs")
     with FileLock(root/"private/foundation.lock", timeout=0):
-        train(root, args.until, args.interval, args.focused or args.supplement, args.supplement, args.reasoning)
+        train(root, args.until, args.interval, args.focused or args.supplement, args.supplement,
+              args.reasoning, args.direct)
