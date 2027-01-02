@@ -8,6 +8,7 @@ import torch
 from data_pipeline.auto_lessons import Lessons
 from train.auto_evaluation import evaluate, gate, weakness
 from train.focused import answer_loss, contextual_batch, masked_batch
+from train.retention_anchors import Anchors
 
 
 def write_json(path, data):
@@ -67,6 +68,7 @@ class Coach:
         self.folder.mkdir(exist_ok=True)
         self.model, self.state, self.opt, self.rng = model, state, opt, rng
         self.tasks, self.focus, self.direct = tasks, focus, direct
+        model.validation_power = state["selection"][2]
         self.interval = interval
         self.lessons = Lessons(self.folder, tasks.sp)
         with np.load(root/"foundation/direct.npz") as d:
@@ -97,16 +99,27 @@ class Coach:
         skills = {k:v for k,v in self.before[0].items() if k not in ("language", "spans")}
         self.target = weakness(skills, self.control["recent"])
         self.replay = replay_skills(self.folder, self.cycle, self.before[0], self.target)
+        self.anchors = Anchors(self.model, self.lessons, self.tasks.sp, self.target, self.cycle)
+        self.rates = [group["lr"] for group in self.opt.param_groups]
+        self.scale = .35 if self.replay else .6
+        for group in self.opt.param_groups:
+            group["lr"] *= self.scale
+        self.web = self.lessons.pool.get("web_facts", {}).get(2, [])
         self.batches = {}
         for name in [self.target, *self.replay]:
             if name in self.lessons.pool or name in ("arithmetic", "instructions"):
                 self.batches[name] = self.lessons.training(name, self.cycle, 4*self.duration)
         print(json.dumps(dict(cycle=self.cycle, baseline=step, target=self.target,
+                              lr_scale=self.scale, anchors=len(self.anchors.rows), web_train=len(self.web),
                               diagnostic=skills, replay=self.replay,
                               pools={k:len(v) for k,v in self.batches.items()})), flush=True)
 
     def objective(self, step, counts):
         task, i = self.target, step-self.start
+        if self.web and task != "web_facts" and i % 8 == 7:
+            self.active = "web_facts"
+            rows = self.rng.sample(self.web, 4)
+            return answer_loss(self.model.core, *contextual_batch(self.tasks.sp, rows, "cuda"))
         if self.replay and i % 3 == 2:
             task = self.replay[(i//3) % len(self.replay)]
             i //= 3*len(self.replay)
@@ -136,6 +149,9 @@ class Coach:
 
     def finish(self, step, seen, counts):
         from train.foundation import resume
+        # Do not compound the trial-specific learning rate on promotion.
+        for group, rate in zip(self.opt.param_groups, self.rates, strict=True):
+            group["lr"] = rate
         after = [evaluate(self.model, self.tasks, self.lessons, self.cycle, split, self.dev)
                  for split in (0, 1)]
         decisions = [gate(a, b, self.target) for a,b in zip(self.before, after, strict=True)]
@@ -151,6 +167,8 @@ class Coach:
             if restored != self.start:
                 raise RuntimeError("Failed to restore accepted step")
         report = dict(cycle=self.cycle, target=self.target, replay=getattr(self, "replay", []),
+                      lr_scale=self.scale,
+                      web_batches=counts.get("online_batches", 0)-prior.get("counts", {}).get("online_batches", 0),
                       parent=self.start, candidate=step,
                       accepted=passed, decisions=decisions, before=self.before, after=after)
         write_json(self.folder/f"cycle-{self.cycle:06}.json", report)
