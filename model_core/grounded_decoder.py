@@ -42,6 +42,13 @@ def prompt_ids(sp, questions, device):
     return pad_sequence(rows, batch_first=True, padding_value=3).to(device)
 
 
+def evidence_prompt(model, sp, prompt):
+    if not getattr(model, "separate_evidence", False):
+        return prompt
+    marker = prompt.new_tensor(sp.encode("Use the passage.")).expand(len(prompt), -1)
+    return torch.cat((prompt[:, :1], marker, prompt[:, 1:]), dim=1)
+
+
 def answer_logits(core, prompt, prefix):
     memory = core.question_memory(prompt)
     lengths = prompt.ne(3).sum(1)
@@ -58,7 +65,7 @@ def grounded_loss(model, sp, rows, outputs):
     prompt = prompt_ids(sp, [q for _, q in texts], pairs.device)
     targets = [torch.tensor(sp.encode(a or "Unknown", add_eos=True)[:32]) for _, _, a in rows]
     labels = pad_sequence(targets, batch_first=True, padding_value=3).to(pairs.device)
-    logits = answer_logits(model.core, prompt, labels[:, :-1])
+    logits = answer_logits(model.core, evidence_prompt(model, sp, prompt), labels[:, :-1])
     probs = copy_mix(logits, candidates(sp, texts, pairs), distribution(trace, valid), labels[:, :-1])
     return F.nll_loss(probs.clamp_min(1e-9).log().transpose(1, 2), labels, ignore_index=3)
 
@@ -104,6 +111,9 @@ def generate(session, question, context="", limit=32, *, require_span=False):
         trace = adjust_batch(trace, model.contrast, session.contrast_scale, texts, pairs)
         weights = distribution(trace, trace[-1][0].gt(-1000))
         spans = candidates(sp, texts, pairs)
+        prompt = evidence_prompt(model, sp, prompt)
+        if prompt.size(1) + limit > 256:
+            raise ValueError("Question exceeds passage decoder capacity")
     prefix = prompt.new_empty((1, 0))
     for _ in range(limit):
         logits = answer_logits(model.core, prompt, prefix)
