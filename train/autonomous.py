@@ -90,13 +90,17 @@ class Coach:
         self.start = step
         self.duration = min(64, self.interval) if self.cycle == 0 else self.interval
         self.lessons.refresh(self.cycle)
+        if hasattr(self.model.workspace, "factual"):
+            from train.factual_memory import curriculum
+            self.memory_rows = curriculum(self.folder/"web", cap=5000)
+            self.lessons.retained = curriculum(self.folder/"web")
         # Use fresh sampler seeds even when the previous candidate was rolled back.
         seed = 84721 + self.cycle
         self.rng.seed(seed)
         torch.manual_seed(seed)
         self.before = [evaluate(self.model, self.tasks, self.lessons, self.cycle, split, self.dev)
                        for split in (0, 1)]
-        skills = {k:v for k,v in self.before[0].items() if k not in ("language", "spans")}
+        skills = {k:v for k,v in self.before[0].items() if k not in ("language", "spans", "memory")}
         self.target = weakness(skills, self.control["recent"])
         self.replay = replay_skills(self.folder, self.cycle, self.before[0], self.target)
         self.anchors = Anchors(self.model, self.lessons, self.tasks.sp, self.target, self.cycle)
@@ -147,6 +151,9 @@ class Coach:
             return self.tasks.loss(self.model, task, self.rng)
         if task == "spans":
             return self.tasks.loss(self.model, "qa", self.rng)
+        if task == "memory":
+            from train.factual_memory import rehearse
+            return rehearse(self.model.workspace, self.lessons.retained, self.rng)
         if task == "language":
             from train.foundation_tasks import language_loss
             _, ids = self.tasks.streams.batch(self.rng, name="simple")
@@ -181,6 +188,7 @@ class Coach:
                       accepted=passed, decisions=decisions, before=self.before, after=after)
         write_json(self.folder/f"cycle-{self.cycle:06}.json", report)
         self.commit(dict(slot=slot, step=step if passed else self.start, cycle=self.cycle+1,
+                         factual=prior.get("factual", False),
                          attempts=prior["attempts"]+step-self.start, accepted=prior["accepted"]+int(passed),
                          recent=(prior["recent"]+[self.target])[-5:], counts=dict(counts)))
         print(json.dumps(dict(cycle=self.cycle, target=self.target, accepted=passed,
