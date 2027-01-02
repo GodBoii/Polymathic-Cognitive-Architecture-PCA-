@@ -1,5 +1,12 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Paired reasoning training
+
+The [latest curriculum and comparison](research/reasoning_pairs.md) add
+17,294 training questions across everyday reasoning, science and qualitative
+comparisons. The first 240 updates improved candidate selection on two
+of three small samples. Independent generation remains weak.
+
 ## Additional training data
 
 [New data sources, checkpoint comparisons and resume commands](research/supplement.md)
