@@ -79,7 +79,8 @@ def resume(path, model, state, opt, rng):
     return data["step"], set(data["seen"]), Counter(data["counts"])
 
 
-def train(root, limit, interval, focused=False, supplement=False, reasoning=False, direct=False, autonomous=False):
+def train(root, limit, interval, focused=False, supplement=False, reasoning=False, direct=False, autonomous=False,
+          integrate=False):
     torch.set_num_threads(2)
     torch.manual_seed(981)
     rng = random.Random(981)
@@ -104,6 +105,9 @@ def train(root, limit, interval, focused=False, supplement=False, reasoning=Fals
         if not path.is_file():
             raise FileNotFoundError(path)
     if path.exists():
+        if control and control.get("factual"):
+            from train.factual_memory import attach
+            attach(model, opt, state)
         step, seen, counts = resume(path, model, state, opt, rng)
         if control and "counts" in control:
             counts = Counter(control["counts"])
@@ -129,6 +133,21 @@ def train(root, limit, interval, focused=False, supplement=False, reasoning=Fals
         model.separate_evidence = True
     print("start", step, "parent", state["language_step"], flush=True)
     stop = folder/"STOP"
+    if integrate and not hasattr(model.workspace, "factual"):
+        from train.factual_memory import attach, warm
+        from train.autonomous import persist, write_json
+        if not control or stop.exists() or on_battery():
+            raise RuntimeError("Integration requires the accepted model, AC power and no STOP marker")
+        attach(model, opt, state)
+        warm(model, folder/"auto/web")
+        seen.update(k for k,p in model.named_parameters() if k.startswith("workspace.factual.") and p.grad is not None)
+        opt.zero_grad(set_to_none=True)
+        slot = "B" if control["slot"] == "A" else "A"
+        persist(folder/"auto", slot, model, state, opt, rng, step, seen, counts)
+        write_json(folder/"auto/control.json", dict(control, slot=slot, factual=True))
+    if hasattr(model.workspace, "factual"):
+        parameters = dict(model.named_parameters())
+        print("integrated parameters", sum(p.numel() for p in parameters.values()), flush=True)
     coach = Coach(root, model, state, opt, rng, tasks, focus, direct_data, interval) if autonomous else None
     begin = True
     attempted = 0
@@ -178,6 +197,11 @@ def train(root, limit, interval, focused=False, supplement=False, reasoning=Fals
         if coach:
             lesson = coach.objective(step, counts)
             (.9 * lesson).backward()
+            if getattr(coach, "memory_rows", None):
+                from train.factual_memory import rehearse
+                memory_loss = rehearse(model.workspace, coach.memory_rows, rng)
+                (.15 * memory_loss).backward()
+                extra["factual_loss"] = float(memory_loss.detach())
             if coach.active == "web_facts":
                 counts["online_batches"] += 1
             if coach.active == "research":
@@ -233,10 +257,11 @@ if __name__ == "__main__":
     parser.add_argument("--direct", action="store_true", help="Include reasoning and independent answer updates")
     parser.add_argument("--autonomous", action="store_true",
                         help="Select lessons and gate checkpoints. --until counts attempted updates in this run")
+    parser.add_argument("--integrate", action="store_true", help="Warm-start factual memory on the accepted model")
     args = parser.parse_args()
     if args.until < 0 or args.interval < 1:
         parser.error("Use a nonnegative step limit and positive checkpoint interval")
     root = Path("train/runs")
     with FileLock(root/"private/foundation.lock", timeout=0):
         train(root, args.until, args.interval, args.focused or args.supplement, args.supplement,
-              args.reasoning, args.direct, args.autonomous)
+              args.reasoning, args.direct, args.autonomous or args.integrate, args.integrate)
