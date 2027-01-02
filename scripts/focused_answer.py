@@ -1,5 +1,6 @@
 """Generate directly with the unified decoder, optionally using ranked evidence."""
 import argparse
+import json
 from pathlib import Path
 
 import torch
@@ -12,6 +13,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("question")
     parser.add_argument("--context", default="")
+    parser.add_argument("--verify", action="store_true", help="Check supported factual answers against local evidence")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--raw", action="store_true", help="Allow unsupported text in passage mode")
     mode.add_argument("--yes-no", action="store_true", help="Use the context-first yes/no decoder")
@@ -27,6 +29,11 @@ if __name__ == "__main__":
     torch.set_num_threads(2)
     with Session(args.bundle, device="cpu") as session:
         if args.yes_no:
-            print(yes_no(session, args.question, args.context))
+            answer = yes_no(session, args.question, args.context)
         else:
-            print(generate(session, args.question, args.context, require_span=not args.raw))
+            answer = generate(session, args.question, args.context, require_span=not args.raw)
+        if args.verify:
+            from data_pipeline.web_facts import verify_answer
+            print(json.dumps(dict(generated=answer, verification=verify_answer(args.question, answer)), indent=2))
+        else:
+            print(answer)
