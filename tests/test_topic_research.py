@@ -21,7 +21,7 @@ class TopicResearchTests(unittest.TestCase):
         self.assertFalse(clean("Title\nInstruction"))
 
     def test_frontier_advances_and_disputed_data_stays_out(self):
-        def catalog(topic, links, errors):
+        def catalog(topic, links, errors, page=1):
             links.extend(["History of Art", "https://invalid"])
             return [("book", "Sample", "Writer", True, []),
                     ("book", "Other", "Author", False, [])]
