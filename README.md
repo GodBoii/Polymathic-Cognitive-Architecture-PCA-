@@ -1,5 +1,11 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Integrated factual memory
+
+The [123.48M model and matched evaluations](research/integrated_facts.md)
+cover shared recurrent recall, six supported relations and the limits of
+generalization. Use `scripts.focused_answer --accepted` for offline inference.
+
 ## Research and offline fact recall
 
 [Catalog discovery, offline answers and checkpoint comparisons](research/topic_research.md)
