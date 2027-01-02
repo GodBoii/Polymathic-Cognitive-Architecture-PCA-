@@ -2,6 +2,8 @@
 import math
 import random
 
+import numpy as np
+
 import torch
 from torch.nn import functional as F
 
@@ -95,7 +97,17 @@ def retention(model, tasks, cycle, split):
     errors = (rendered-x).abs().flatten(1).mean(1)
     wrong = (rendered-x.roll(1, 0)).abs().flatten(1).mean(1)
     results["image"] = dict(accuracy=float((errors < wrong).float().mean()), loss=float(errors.mean()), n=len(x))
-    _, text = tasks.streams.batch(rng, name="simple", split="dev", size=8)
+    av = tasks.media.extended["av"][1]
+    ix = rng.sample(av[split::2], 16)
+    wave, frames, labels, _, _ = tasks.media.extra("av", ix, "cuda")
+    mixed = model.core.combine(model.core.joint_state(wave, frames))
+    logits = model.core.word(mixed.mean(1))
+    results["av"] = dict(accuracy=float(logits.argmax(1).eq(labels).float().mean()),
+                         loss=float(F.cross_entropy(logits, labels)), n=len(ix))
+    stream = tasks.streams.streams["simple"]["dev"]
+    half = len(stream)//2
+    offsets = rng.sample(range(split*half, (split+1)*half-128), 8)
+    text = torch.tensor(np.stack([stream[i:i+129] for i in offsets]).astype(np.int64), device="cuda")
     results["language"] = dict(accuracy=0., loss=float(language_loss(model.core, text, False)), n=8)
     return results
 
