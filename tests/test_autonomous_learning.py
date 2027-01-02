@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from data_pipeline.auto_lessons import acquire, bucket, exercises, normalize
 from train.auto_evaluation import gate, weakness
-from train.autonomous import Coach, current
+from train.autonomous import Coach, current, replay_skills, write_json
 
 
 def scores(loss=3., accuracy=.1):
@@ -15,6 +15,19 @@ def scores(loss=3., accuracy=.1):
 
 
 class LearningTests(unittest.TestCase):
+    def test_replay_uses_only_diagnostic_regressions(self):
+        with TemporaryDirectory() as d:
+            folder = Path(d)
+            report = dict(accepted=False, before=[scores(), scores()],
+                          after=[scores(4.), scores(2.)])
+            report["after"][1]["reading"]["accuracy"] = 0.
+            write_json(folder/"cycle-000000.json", report)
+            self.assertEqual(replay_skills(folder, 1, scores(), "image"), ["facts"])
+            self.assertEqual(replay_skills(folder, 1, scores(), "facts"), [])
+            report["accepted"] = True
+            write_json(folder/"cycle-000001.json", report)
+            self.assertEqual(replay_skills(folder, 2, scores(), "image"), [])
+
     def test_selection_rotates_and_gates(self):
         self.assertEqual(weakness(scores(), []), "facts")
         self.assertEqual(weakness(scores(), ["facts"]*4), "reading")
