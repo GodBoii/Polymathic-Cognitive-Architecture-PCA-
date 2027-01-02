@@ -79,7 +79,7 @@ def resume(path, model, state, opt, rng):
     return data["step"], set(data["seen"]), Counter(data["counts"])
 
 
-def train(root, limit, interval, focused=False, supplement=False):
+def train(root, limit, interval, focused=False, supplement=False, reasoning=False):
     torch.set_num_threads(2)
     torch.manual_seed(981)
     rng = random.Random(981)
@@ -95,9 +95,13 @@ def train(root, limit, interval, focused=False, supplement=False):
     step, seen, counts = 0, set(), Counter()
     if (folder/"resume.pt").exists():
         step, seen, counts = resume(folder/"resume.pt", model, state, opt, rng)
+    if reasoning:
+        supplement = focused = True
+        counts.setdefault("reasoning_start", step)
+        state["reasoning_start"] = counts["reasoning_start"]
     if focused:
         from train.focused import Focus
-        focus = Focus(root, tasks, supplement=supplement)
+        focus = Focus(root, tasks, supplement=supplement, reasoning=reasoning)
         if supplement:
             counts.setdefault("supplement_start", step)
             state["supplement_start"] = counts["supplement_start"]
@@ -129,6 +133,8 @@ def train(root, limit, interval, focused=False, supplement=False):
         extra = {}
         if focused:
             start = counts["supplement_start" if supplement else "focus_start"]
+            if reasoning:
+                start = counts["reasoning_start"]
             kind = focus.cycle[(step-start) % len(focus.cycle)]
             auxiliary = focus.loss(model, kind, rng, counts)
             (.9 * auxiliary).backward()
@@ -168,9 +174,10 @@ if __name__ == "__main__":
     parser.add_argument("--interval", type=int, default=600)
     parser.add_argument("--focused", action="store_true")
     parser.add_argument("--supplement", action="store_true", help="Use additional QA and natural image captions")
+    parser.add_argument("--reasoning", action="store_true", help="Include supplemental data and paired reasoning training")
     args = parser.parse_args()
     if args.until < 0 or args.interval < 1:
         parser.error("Use a nonnegative step limit and positive checkpoint interval")
     root = Path("train/runs")
     with FileLock(root/"private/foundation.lock", timeout=0):
-        train(root, args.until, args.interval, args.focused or args.supplement, args.supplement)
+        train(root, args.until, args.interval, args.focused or args.supplement, args.supplement, args.reasoning)
