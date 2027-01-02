@@ -178,7 +178,8 @@ def train(root, limit, interval, focused=False, supplement=False, reasoning=Fals
         if coach:
             lesson = coach.objective(step, counts)
             (.9 * lesson).backward()
-            extra.update(target=coach.target, lesson=float(lesson.detach()))
+            extra.update(cycle=coach.cycle, target=coach.target, practice=coach.active,
+                         lesson=float(lesson.detach()))
         norm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1., error_if_nonfinite=True)
         if len(seen) < len(parameters):
             for name, param in parameters.items():
