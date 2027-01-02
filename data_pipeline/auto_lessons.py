@@ -129,6 +129,27 @@ class Lessons:
         self.pool = {}
 
     def refresh(self, cycle):
+        from data_pipeline.web_facts import latest, refresh
+        web = self.folder/"web"
+        refresh(web)
+        self.pool.pop("web_facts", None)
+        online = defaultdict(list)
+        for data in latest(web):
+            for subject, record in sorted(data["verified"].items()):
+                group = min(bucket(data["topic"]+" "+subject), 2)
+                if data["topic"] == "elements":
+                    number, symbol = record["value"]
+                    pairs = [(f"What atomic number does {subject} have?", number),
+                             (f"Give the chemical symbol for {subject}.", symbol)]
+                else:
+                    pairs = [(f"Which city serves as the capital of {subject.title()}?", record["value"])]
+                for q,a in pairs:
+                    pair = example(self.sp, dict(instruction=q, context="", response=a), length=96)
+                    if pair is not None and 0 not in pair[0]:
+                        online[group].append((q, "", a))
+        if min(len(online[i]) for i in range(3)) >= 8:
+            self.pool["web_facts"] = online
+            print(json.dumps(dict(source="web_facts", counts=[len(online[i]) for i in range(3)])), flush=True)
         for name in list(SOURCES)[:4+cycle]:
             if name in self.pool:
                 continue
