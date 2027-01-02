@@ -79,7 +79,7 @@ def resume(path, model, state, opt, rng):
     return data["step"], set(data["seen"]), Counter(data["counts"])
 
 
-def train(root, limit, interval, focused=False, supplement=False, reasoning=False, direct=False):
+def train(root, limit, interval, focused=False, supplement=False, reasoning=False, direct=False, autonomous=False):
     torch.set_num_threads(2)
     torch.manual_seed(981)
     rng = random.Random(981)
@@ -93,8 +93,20 @@ def train(root, limit, interval, focused=False, supplement=False, reasoning=Fals
     print("GPU", torch.cuda.get_device_name(), "PID", os.getpid(), "trainable", total, flush=True)
     tasks = Tasks(root, state, sp)
     step, seen, counts = 0, set(), Counter()
-    if (folder/"resume.pt").exists():
-        step, seen, counts = resume(folder/"resume.pt", model, state, opt, rng)
+    path = folder/"resume.pt"
+    control = None
+    if autonomous:
+        from train.autonomous import Coach, current
+        direct = True
+        control = current(folder/"auto")
+        if control:
+            path = folder/"auto"/control["slot"]/"resume.pt"
+        if not path.is_file():
+            raise FileNotFoundError(path)
+    if path.exists():
+        step, seen, counts = resume(path, model, state, opt, rng)
+        if control and "counts" in control:
+            counts = Counter(control["counts"])
     if direct:
         reasoning = True
     if reasoning:
@@ -117,8 +129,11 @@ def train(root, limit, interval, focused=False, supplement=False, reasoning=Fals
         model.separate_evidence = True
     print("start", step, "parent", state["language_step"], flush=True)
     stop = folder/"STOP"
-    while not stop.exists() and (not limit or step < limit):
-        if step % 24 == 0:
+    coach = Coach(root, model, state, opt, rng, tasks, focus, direct_data, interval) if autonomous else None
+    begin = True
+    attempted = 0
+    while not stop.exists() and (not limit or (attempted if autonomous else step) < limit):
+        if begin or step % 24 == 0:
             if shutil.disk_usage(folder).free < 6*2**30:
                 raise RuntimeError("Less than 6 GiB free, stopping before next cycle")
             tasks.streams.refresh()
@@ -126,6 +141,11 @@ def train(root, limit, interval, focused=False, supplement=False, reasoning=Fals
                 time.sleep(5)
             if stop.exists():
                 break
+        if coach and begin:
+            coach.begin(step, seen, counts)
+            if stop.exists():
+                break
+        begin = False
         task = CYCLE[step % len(CYCLE)]
         opt.zero_grad(set_to_none=True)
         source, ids = tasks.streams.batch(rng, size=16 if focused else 8,
@@ -155,6 +175,10 @@ def train(root, limit, interval, focused=False, supplement=False, reasoning=Fals
             (.8 * direct_loss).backward()
             counts["direct/"+name] += len(x)
             extra.update(direct=name, direct_loss=float(direct_loss.detach()))
+        if coach:
+            lesson = coach.objective(step, counts)
+            (.9 * lesson).backward()
+            extra.update(target=coach.target, lesson=float(lesson.detach()))
         norm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1., error_if_nonfinite=True)
         if len(seen) < len(parameters):
             for name, param in parameters.items():
@@ -164,12 +188,18 @@ def train(root, limit, interval, focused=False, supplement=False, reasoning=Fals
         if task == "replay":
             model.core.remember(*tasks.pending)
         step += 1
+        attempted += 1
         counts[task] += 1
         counts["tokens/"+source] += ids.numel()
         if step <= len(CYCLE) or step % 25 == 0:
             print(json.dumps(dict(step=step, source=source, task=task, loss=float(loss.detach()),
                                   denoise=denoise, text=text_loss, norm=float(norm), **extra,
                                   tensors=len(seen), peak_mib=torch.cuda.max_memory_allocated()//2**20)), flush=True)
+        if coach:
+            if step-coach.start >= coach.duration or attempted == limit or stop.exists():
+                step = coach.finish(step, seen, counts)
+                begin = True
+            continue
         early = focused and step-start in (48, 240, 960)
         if direct:
             early = step-counts["direct_start"] in (48, 240, 960)
@@ -192,10 +222,12 @@ if __name__ == "__main__":
     parser.add_argument("--supplement", action="store_true", help="Use additional QA and natural image captions")
     parser.add_argument("--reasoning", action="store_true", help="Include supplemental data and paired reasoning training")
     parser.add_argument("--direct", action="store_true", help="Include reasoning and independent answer updates")
+    parser.add_argument("--autonomous", action="store_true",
+                        help="Select lessons and gate checkpoints. --until counts attempted updates in this run")
     args = parser.parse_args()
     if args.until < 0 or args.interval < 1:
         parser.error("Use a nonnegative step limit and positive checkpoint interval")
     root = Path("train/runs")
     with FileLock(root/"private/foundation.lock", timeout=0):
         train(root, args.until, args.interval, args.focused or args.supplement, args.supplement,
-              args.reasoning, args.direct)
+              args.reasoning, args.direct, args.autonomous)
