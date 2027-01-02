@@ -132,6 +132,13 @@ def evaluate(model, tasks, lessons, cycle, split, direct_dev):
         result["facts"] = summarize([score_batch(model.core, *masked_batch(ids[ix], starts[ix], "cuda"))
                                      for ix in (indices[i:i+8] for i in range(0,32,8))])
         result.update(retention(model, tasks, cycle, split))
+        if hasattr(model.workspace, "factual"):
+            from train.factual_memory import retention as memory_retention
+            if lessons.retained:
+                pool = lessons.retained[split::2]
+                sample = random.Random(371+cycle).sample(pool, min(len(pool), 48))
+                if sample:
+                    result["memory"] = memory_retention(model.workspace, sample)
         return result
     finally:
         model.train()
