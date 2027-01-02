@@ -189,6 +189,8 @@ class Coach:
         write_json(self.folder/f"cycle-{self.cycle:06}.json", report)
         self.commit(dict(slot=slot, step=step if passed else self.start, cycle=self.cycle+1,
                          factual=prior.get("factual", False),
+                         transfer=prior.get("transfer", False),
+                         transfer_revision=prior.get("transfer_revision", 0),
                          attempts=prior["attempts"]+step-self.start, accepted=prior["accepted"]+int(passed),
                          recent=(prior["recent"]+[self.target])[-5:], counts=dict(counts)))
         print(json.dumps(dict(cycle=self.cycle, target=self.target, accepted=passed,
