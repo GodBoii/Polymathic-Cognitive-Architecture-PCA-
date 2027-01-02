@@ -1,5 +1,11 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Independent answer generation
+
+[Decoder diagnostics and direct training](research/direct_answers.md) cover
+answer coverage, memory controls, question-only training and checkpoint
+comparisons. The first 240 direct updates did not improve factual accuracy.
+
 ## Paired reasoning training
 
 The [latest curriculum and comparison](research/reasoning_pairs.md) add
