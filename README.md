@@ -1,5 +1,13 @@
 # PCA — Polymathic Cognitive Architecture
 
+## Autonomous learning
+
+The [controller guide](research/autonomous_learning.md) explains lesson selection,
+source checks, regression tests and checkpoint recovery. Run
+`python -m scripts.learning_status` in the project environment to inspect
+the last comparison. Use `--accepted` with `scripts.focused_answer` to select
+the accepted weights. The original foundation files remain available.
+
 ## Independent answer generation
 
 [Decoder diagnostics and direct training](research/direct_answers.md) cover
