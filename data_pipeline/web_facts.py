@@ -20,7 +20,8 @@ QUERIES = {
     "capitals": ("country-capitals", "world capitals json", "countries capitals dataset"),
 }
 HOSTS = {"api.github.com", "raw.githubusercontent.com", "pubchem.ncbi.nlm.nih.gov",
-         "api.worldbank.org"}
+         "api.worldbank.org", "exoplanetarchive.ipac.caltech.edu", "api.openalex.org",
+         "api.crossref.org", "gutendex.com", "openlibrary.org"}
 ROOT = Path("train/runs/private/foundation/auto/web")
 ERRORS = (requests.RequestException, ValueError, KeyError, IndexError, TypeError, RecursionError)
 
@@ -184,7 +185,8 @@ def verify_answer(question, answer, folder=ROOT):
         hit = re.fullmatch(pattern+r"[?.]?", " ".join(question.split()), re.IGNORECASE)
         if hit:
             return check(hit[1], field, answer, folder)
-    return dict(status="unverified")
+    from data_pipeline.topic_research import verify
+    return verify(question, answer, folder)
 
 
 def check(subject, field, answer, folder=ROOT):
